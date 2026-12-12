@@ -1,0 +1,6 @@
+{
+  "name": "Sniper Entry",
+  "description": "Live Sniper Entry XAU/USD gold and BTC/USD Bitcoin tracker with interactive OHLCV candlestick charts powered by the XAUS API, multi-timeframe support, real technical buy/sell signals, performance metrics, and offline Room caching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,121 @@
+<resources>
+    <string name="app_name">Sniper Entry</string>
+    <string name="brand_wordmark">SNIPER ENTRY</string>
+    <string name="brand_subtitle">GOLD &amp; BTC TERMINAL</string>
+    <string name="instrument_pair">XAU/USD</string>
+    <string name="instrument_name">Gold Spot · US Dollar</string>
+    <string name="unit_troy_oz">USD / troy oz</string>
+    <string name="instrument_btc_pair">BTC/USD</string>
+    <string name="instrument_btc_name">Bitcoin · US Dollar</string>
+    <string name="unit_btc">USD / BTC</string>
+    <string name="asset_short_gold">GOLD</string>
+    <string name="asset_short_btc">BTC</string>
+    <string name="source_attribution">Data by XAUS API (xaus.com) · Indicative feed</string>
+    <string name="disclaimer_technical">Technical signals are calculated deterministically from live XAUS OHLC candles and are not financial advice.</string>
+
+    <!-- Actions & content descriptions -->
+    <string name="cd_brand_logo">Sniper Entry gold emblem</string>
+    <string name="cd_refresh">Refresh live gold price and chart</string>
+    <string name="cd_toggle_auto_refresh">Toggle automatic price and chart updates</string>
+    <string name="cd_toggle_theme">Switch between dark and light theme</string>
+    <string name="cd_zoom_in">Zoom in candlestick chart</string>
+    <string name="cd_zoom_out">Zoom out candlestick chart</string>
+    <string name="cd_reset_chart">Reset chart zoom and jump to latest candle</string>
+    <string name="cd_toggle_crosshair">Toggle crosshair inspection mode</string>
+    <string name="cd_expand_indicators">Expand or collapse technical indicators breakdown</string>
+    <string name="cd_close_crosshair">Clear crosshair selection</string>
+    <string name="cd_fullscreen_chart">Toggle expanded chart height</string>
+
+    <!-- Status & Live badges -->
+    <string name="status_live">LIVE</string>
+    <string name="status_auto_paused">PAUSED</string>
+    <string name="status_stale">STALE</string>
+    <string name="status_cached">CACHED</string>
+    <string name="status_offline">OFFLINE</string>
+    <string name="status_updating">Updating…</string>
+    <string name="label_retry">Retry</string>
+    <string name="label_refresh">Refresh</string>
+    <string name="label_latest">Latest</string>
+    <string name="label_crosshair_hint">Drag to pan · Pinch to zoom · Hold for crosshair</string>
+    <string name="label_crosshair_active">Crosshair locked · Drag across candles · Tap X to clear</string>
+
+    <!-- Sections -->
+    <string name="section_performance">Performance</string>
+    <string name="section_technical_summary">Technical Summary</string>
+    <string name="section_market_ranges">Price Ranges</string>
+    <string name="section_gold_metrics">Bullion &amp; Cross Metrics</string>
+    <string name="section_btc_metrics">Bitcoin &amp; Gold Cross Metrics</string>
+    <string name="section_moving_averages">Moving Averages</string>
+    <string name="section_oscillators">Oscillators</string>
+    <string name="section_chart_overlays">Overlays</string>
+
+    <!-- Tabs / Mobile & Adaptive views -->
+    <string name="tab_overview">Chart</string>
+    <string name="tab_technicals">Technicals</string>
+    <string name="tab_markets">Stats</string>
+
+    <!-- Performance periods -->
+    <string name="period_day">1 Day</string>
+    <string name="period_week">1 Week</string>
+    <string name="period_month">1 Month</string>
+    <string name="period_ytd">YTD</string>
+    <string name="period_year">1 Year</string>
+
+    <!-- Range labels -->
+    <string name="range_day">Day Range</string>
+    <string name="range_week">Week Range</string>
+    <string name="range_month">Month Range</string>
+    <string name="range_52w">52-Week Range</string>
+
+    <!-- Signals -->
+    <string name="signal_strong_buy">STRONG BUY</string>
+    <string name="signal_buy">BUY</string>
+    <string name="signal_neutral">NEUTRAL</string>
+    <string name="signal_sell">SELL</string>
+    <string name="signal_strong_sell">STRONG SELL</string>
+    <string name="signal_unavailable">NO SIGNAL</string>
+    <string name="label_signal_buy_count">Buy</string>
+    <string name="label_signal_neutral_count">Neutral</string>
+    <string name="label_signal_sell_count">Sell</string>
+    <string name="label_view_all_indicators">Show indicator table</string>
+    <string name="label_hide_all_indicators">Hide indicator table</string>
+    <string name="label_col_indicator">Indicator</string>
+    <string name="label_col_value">Value</string>
+    <string name="label_col_action">Action</string>
+
+    <!-- Chart overlays & HUD -->
+    <string name="overlay_ema9">EMA 9</string>
+    <string name="overlay_ema20">EMA 20</string>
+    <string name="overlay_ema50">EMA 50</string>
+    <string name="overlay_volume">VOL</string>
+    <string name="label_resampled_h4">H4 built from real H1 XAUS candles</string>
+    <string name="label_chart_feed_note">OHLC candles: XAUS /chart · Spot: /spot</string>
+    <string name="label_spot_basis">Basis</string>
+    <string name="label_per_gram">Per Gram</string>
+    <string name="label_per_kg">Per Kilogram</string>
+    <string name="label_silver_spot">Silver (XAG/USD)</string>
+    <string name="label_gold_silver_ratio">Gold / Silver Ratio</string>
+    <string name="label_xaut">Tether Gold (XAUT)</string>
+    <string name="label_paxg">PAX Gold (PAXG)</string>
+    <string name="label_btc_spot">Bitcoin (BTC/USD)</string>
+    <string name="label_gold_spot">Gold Spot (XAU/USD)</string>
+    <string name="label_btc_gold">BTC in Gold</string>
+    <string name="label_btc_gold_kg">BTC in Gold (kg)</string>
+    <string name="label_btc_mcap">BTC Market Cap</string>
+    <string name="label_gold_mcap">Gold Market Cap</string>
+    <string name="label_btc_vs_gold_mcap">BTC / Gold Cap</string>
+    <string name="label_btc_gold_parity">BTC at Gold Parity</string>
+    <string name="label_prev_close">Prev. Close</string>
+    <string name="label_chart_last">Chart Last</string>
+    <string name="label_not_available">—</string>
+
+    <!-- Errors & empty states -->
+    <string name="error_no_chart_data">Unable to load %1$s candles</string>
+    <string name="error_no_chart_hint">No cached bars are available for this timeframe yet. Check your internet connection and tap Retry. Fake or placeholder prices are never shown.</string>
+    <string name="error_no_spot_data">Spot quote unavailable</string>
+    <string name="error_rate_limited">XAUS rate limit reached (20/min). Showing real cached data until cooldown finishes.</string>
+    <string name="error_upstream_unavailable">XAUS upstream feed is temporarily unavailable. Waiting for real market quotes.</string>
+    <string name="error_network_cached">Connection issue — displaying last verified cached XAUS market data.</string>
+    <string name="loading_chart">Loading live %1$s candles…</string>
+    <string name="loading_spot">Fetching real spot quote…</string>
+</resources>
