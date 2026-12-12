@@ -1,0 +1,49 @@
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Show repo files
+        run: |
+          ls -la
+          find . -maxdepth 3 \( -name gradlew -o -name package.json -o -name 'build.gradle*' \) -not -path '*/node_modules/*'
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build Debug APK
+        run: |
+          if [ -f gradlew ]; then DIR=.
+          elif [ -f android/gradlew ]; then DIR=android
+          else
+            echo "::error::No gradlew found. This repo is not a native Android project."
+            exit 1
+          fi
+          cd "$DIR"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-APK
+          path: '**/build/outputs/apk/debug/*.apk'
+          if-no-files-found: error
