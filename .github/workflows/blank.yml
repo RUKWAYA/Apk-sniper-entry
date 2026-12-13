@@ -33,6 +33,10 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n8933bad161af4178b1185d1a37fbf41ea5269c55\n" > "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+
           SDKMANAGER=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
@@ -63,13 +67,32 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set -o pipefail
           chmod +x gradlew
           ./gradlew :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
-            --stacktrace
+            --stacktrace 2>&1 | tee gradle-build.log
+
+      - name: Write failure details to Summary
+        if: failure()
+        run: |
+          {
+            echo "### Build Failure Details"
+            echo ""
+            if [ -f gradle-build.log ]; then
+              echo '```text'
+              tail -n 80 gradle-build.log
+              echo '```'
+            else
+              echo "Failed before Gradle started. Repo files:"
+              echo '```text'
+              ls -la
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare SniperEntry.apk
         run: |
