@@ -2,126 +2,65 @@ name: Build Android APK
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: write
-
-concurrency:
-  group: build-android-apk-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
-      - name: Prepare Android SDK licenses and platform
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android 36.1 SDK
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          mkdir -p "$SDK_ROOT/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n8933bad161af4178b1185d1a37fbf41ea5269c55\n" > "$SDK_ROOT/licenses/android-sdk-license"
-          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
 
-          SDKMANAGER=""
-          for candidate in \
-            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "$SDK_ROOT/cmdline-tools/bin/sdkmanager" \
-            "$(command -v sdkmanager 2>/dev/null || true)"; do
-            if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-              SDKMANAGER="$candidate"
-              break
-            fi
-          done
-          echo "Using sdkmanager: ${SDKMANAGER:-not found}"
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            yes | "$SDKMANAGER" "platforms;android-36.1" "build-tools;36.0.0" || true
-          fi
-
-      - name: Prepare debug signing keystore
+      - name: Restore debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64"
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkeypair -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Build Debug APK
         run: |
-          set -o pipefail
           chmod +x gradlew
           ./gradlew :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" \
-            --stacktrace 2>&1 | tee gradle-build.log
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
-      - name: Write failure details to Summary
-        if: failure()
-        run: |
-          {
-            echo "### Build Failure Details"
-            echo ""
-            if [ -f gradle-build.log ]; then
-              echo '```text'
-              tail -n 80 gradle-build.log
-              echo '```'
-            else
-              echo "Failed before Gradle started. Repo files:"
-              echo '```text'
-              ls -la
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Prepare SniperEntry.apk
-        run: |
-          APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-          test -n "$APK_PATH"
-          cp "$APK_PATH" SniperEntry.apk
-          ls -lh SniperEntry.apk
-
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SniperEntry-APK
-          path: SniperEntry.apk
-          retention-days: 90
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish to Releases
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest"
-          if ! (
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" SniperEntry.apk --clobber
-            else
-              gh release create "$TAG" SniperEntry.apk \
-                --title "Sniper Entry Latest APK" \
-                --notes "Automated Android APK build for Sniper Entry (XAU/USD & BTC/USD)."
-            fi
-          ); then
-            echo "::warning::APK built and uploaded to workflow artifacts, but publishing to GitHub Releases failed."
-          fi
+          cp app/build/outputs/apk/debug/app-debug.apk SniperEntry.apk
+          gh release upload latest SniperEntry.apk --clobber || \
+            gh release create latest SniperEntry.apk --title "Sniper Entry Latest APK"
