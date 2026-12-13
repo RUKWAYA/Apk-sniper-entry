@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.GoldCacheDatabase
 import com.example.data.remote.XausApiService
+import com.example.data.remote.YahooForexApiService
 import com.example.data.repository.FetchOutcome
 import com.example.data.repository.GoldMarketRepository
 import com.example.domain.analysis.PerformanceCalculator
@@ -21,6 +22,7 @@ import com.example.domain.model.GoldCandle
 import com.example.domain.model.MarketAsset
 import com.example.domain.model.MarketHistory
 import com.example.domain.model.MobileSectionTab
+import com.example.domain.model.MultiTimeframeConsensus
 import com.example.domain.model.PerformanceMetric
 import com.example.domain.model.PriceFlashDirection
 import com.example.domain.model.RiskCalculationResult
@@ -92,6 +94,7 @@ data class GoldMarketUiState(
     val chartMeta: CachedChartSeries? = null,
     val performanceMetrics: List<PerformanceMetric> = emptyList(),
     val technicalSummary: TechnicalSummary = TechnicalSummary.unavailable(),
+    val multiTimeframeConsensus: MultiTimeframeConsensus = MultiTimeframeConsensus.unavailable(),
     val ema9: List<Double?> = emptyList(),
     val ema20: List<Double?> = emptyList(),
     val ema50: List<Double?> = emptyList(),
@@ -166,7 +169,10 @@ class GoldMarketViewModel(
         .flatMapLatest { asset ->
             when (asset) {
                 MarketAsset.XAU -> repository.observeHistory()
-                MarketAsset.BTC -> repository.observeCandles(MarketAsset.BTC, Timeframe.D1).map { series ->
+                MarketAsset.BTC,
+                MarketAsset.GBPUSD,
+                MarketAsset.GBPJPY,
+                MarketAsset.EURUSD -> repository.observeCandles(asset, Timeframe.D1).map { series ->
                     PerformanceCalculator.historyFromDailyCandles(series)
                 }
             }
@@ -196,13 +202,37 @@ class GoldMarketViewModel(
         }
         .flowOn(Dispatchers.Default)
 
+    private val multiTfConsensusFlow = controls
+        .map { it.selectedAsset }
+        .distinctUntilChanged()
+        .flatMapLatest { asset ->
+            combine(
+                repository.observeCandles(asset, Timeframe.M1),
+                repository.observeCandles(asset, Timeframe.M5),
+                repository.observeCandles(asset, Timeframe.M15),
+                repository.observeCandles(asset, Timeframe.H1),
+            ) { s1, s5, s15, s60 ->
+                TechnicalAnalyzer.evaluateMultiTimeframeConsensus(
+                    mapOf(
+                        Timeframe.M1 to s1.candles,
+                        Timeframe.M5 to s5.candles,
+                        Timeframe.M15 to s15.candles,
+                        Timeframe.H1 to s60.candles,
+                    )
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<GoldMarketUiState> = combine(
         controls,
         syncStatus,
         spotFlow,
         activeHistoryFlow,
-        combine(chartSeriesFlow, analyticsFlow) { series, analytics -> series to analytics },
-    ) { ctrl, sync, spot, history, (series, analytics) ->
+        combine(chartSeriesFlow, analyticsFlow, multiTfConsensusFlow) { series, analytics, consensus ->
+            Triple(series, analytics, consensus)
+        },
+    ) { ctrl, sync, spot, history, (series, analytics, consensus) ->
         val asset = ctrl.selectedAsset
         val now = sync.clockTickMillis
         val refTime = MarketFormatters.parseIsoUtcMillis(spot?.priceAsOfIso ?: spot?.updatedAtIso) ?: now
@@ -226,10 +256,14 @@ class GoldMarketViewModel(
         )
 
         val liveAssetPrice = spot?.priceFor(asset) ?: series.candles.lastOrNull()?.close
+        val usdJpyRate = spot?.gbpJpy?.let { gj ->
+            spot.gbpUsd?.takeIf { it > 0.0 }?.let { gu -> gj / gu }
+        }
         val riskResult = RiskCalculator.calculate(
             asset = asset,
             input = ctrl.riskInput,
             liveSpotPrice = liveAssetPrice,
+            usdJpyRate = usdJpyRate,
         )
 
         GoldMarketUiState(
@@ -242,6 +276,7 @@ class GoldMarketViewModel(
             chartMeta = series,
             performanceMetrics = metrics,
             technicalSummary = analytics.summary,
+            multiTimeframeConsensus = consensus,
             ema9 = analytics.ema9,
             ema20 = analytics.ema20,
             ema50 = analytics.ema50,
@@ -342,9 +377,11 @@ class GoldMarketViewModel(
             val spotDeferred = async { repository.refreshSpot(force = false) }
             val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
             val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
+            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
             val spotOutcome = spotDeferred.await()
             val historyOutcome = historyDeferred.await()
             val chartOutcome = chartDeferred.await()
+            mtfDeferred.await()
             syncStatus.value = syncStatus.value.copy(
                 isInitialSpotLoading = false,
                 isChartFetching = false,
@@ -356,16 +393,30 @@ class GoldMarketViewModel(
         }
     }
 
+    private suspend fun refreshConfirmationTimeframes(
+        asset: MarketAsset,
+        excluding: Timeframe? = null,
+        force: Boolean = false,
+    ) {
+        for (reqTf in MultiTimeframeConsensus.REQUIRED_TIMEFRAMES) {
+            if (reqTf == excluding) continue
+            repository.refreshChart(asset, reqTf, force = force)
+        }
+    }
+
     private suspend fun refreshHistoryFor(
         asset: MarketAsset,
         activeTimeframe: Timeframe,
         force: Boolean,
     ): FetchOutcome = when (asset) {
         MarketAsset.XAU -> repository.refreshHistory(force = force)
-        MarketAsset.BTC -> if (activeTimeframe == Timeframe.D1) {
+        MarketAsset.BTC,
+        MarketAsset.GBPUSD,
+        MarketAsset.GBPJPY,
+        MarketAsset.EURUSD -> if (activeTimeframe == Timeframe.D1) {
             FetchOutcome.CacheFresh
         } else {
-            repository.refreshChart(MarketAsset.BTC, Timeframe.D1, force = force)
+            repository.refreshChart(asset, Timeframe.D1, force = force)
         }
     }
 
@@ -388,14 +439,17 @@ class GoldMarketViewModel(
 
     /**
      * Driven from a lifecycle-scoped LaunchedEffect keyed on the selected asset and timeframe.
+     * Refreshes both the active timeframe and the 4 confirmation timeframes (1m, 5m, 15m, 1h).
      */
     suspend fun pollChartWhileActive(asset: MarketAsset, timeframe: Timeframe) {
+        val pollDelayMs = minOf(timeframe.autoRefreshMillis, 30_000L)
         while (true) {
-            delay(timeframe.autoRefreshMillis)
+            delay(pollDelayMs)
             val current = controls.value
             if (current.isAutoRefreshEnabled && current.selectedAsset == asset && current.selectedTimeframe == timeframe) {
                 val chartOutcome = repository.refreshChart(asset, timeframe, force = false)
                 val historyOutcome = refreshHistoryFor(asset, timeframe, force = false)
+                refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
                 syncStatus.value = syncStatus.value.copy(
                     lastChartOutcome = chartOutcome,
                     lastHistoryOutcome = historyOutcome,
@@ -424,8 +478,10 @@ class GoldMarketViewModel(
             syncStatus.value = syncStatus.value.copy(isChartFetching = true)
             val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
             val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
+            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
             val chartOutcome = chartDeferred.await()
             val historyOutcome = historyDeferred.await()
+            mtfDeferred.await()
             syncStatus.value = syncStatus.value.copy(
                 isChartFetching = false,
                 lastChartOutcome = chartOutcome,
@@ -444,6 +500,7 @@ class GoldMarketViewModel(
         chartRefreshJob = viewModelScope.launch {
             syncStatus.value = syncStatus.value.copy(isChartFetching = true)
             val outcome = repository.refreshChart(asset, timeframe, force = false)
+            refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
             syncStatus.value = syncStatus.value.copy(
                 isChartFetching = false,
                 lastChartOutcome = outcome,
@@ -460,9 +517,11 @@ class GoldMarketViewModel(
             val spotDeferred = async { repository.refreshSpot(force = true) }
             val chartDeferred = async { repository.refreshChart(asset, tf, force = true) }
             val historyDeferred = async { refreshHistoryFor(asset, tf, force = true) }
+            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = true) }
             val spotOutcome = spotDeferred.await()
             val chartOutcome = chartDeferred.await()
             val historyOutcome = historyDeferred.await()
+            mtfDeferred.await()
             syncStatus.value = syncStatus.value.copy(
                 isManualRefreshing = false,
                 isChartFetching = false,
@@ -556,15 +615,16 @@ class GoldMarketViewModel(
         val oldSl = RiskCalculator.parsePositiveDouble(current.stopLossInput)
         val oldTp = RiskCalculator.parsePositiveDouble(current.takeProfitInput)
 
+        val asset = controls.value.selectedAsset
         val newSl = if (entry != null && oldSl != null) {
             val dist = abs(entry - oldSl)
-            formatPriceInput(if (direction == TradeDirection.BUY) entry - dist else entry + dist)
+            formatPriceInput(if (direction == TradeDirection.BUY) entry - dist else entry + dist, asset)
         } else {
             current.stopLossInput
         }
         val newTp = if (entry != null && oldTp != null) {
             val dist = abs(oldTp - entry)
-            formatPriceInput(if (direction == TradeDirection.BUY) entry + dist else entry - dist)
+            formatPriceInput(if (direction == TradeDirection.BUY) entry + dist else entry - dist, asset)
         } else {
             current.takeProfitInput
         }
@@ -601,10 +661,11 @@ class GoldMarketViewModel(
     }
 
     fun useLiveEntryPrice() {
+        val asset = controls.value.selectedAsset
         val live = uiState.value.activeSpotPrice ?: uiState.value.candles.lastOrNull()?.close
         controls.value = controls.value.copy(
             riskInput = controls.value.riskInput.copy(
-                entryPriceInput = live?.let(::formatPriceInput) ?: "",
+                entryPriceInput = live?.let { formatPriceInput(it, asset) } ?: "",
                 useLiveEntryAutomatically = true,
             ),
         )
@@ -626,10 +687,12 @@ class GoldMarketViewModel(
 
     fun applyStopLossDistance(distance: Double, rrMultiple: Double? = null) {
         if (!distance.isFinite() || distance <= 0.0) return
+        val asset = controls.value.selectedAsset
         val entry = effectiveEntryPrice() ?: return
         val current = controls.value.riskInput
+        val minPriceFloor = asset.pipSize
         val sl = if (current.direction == TradeDirection.BUY) {
-            (entry - distance).coerceAtLeast(0.01)
+            (entry - distance).coerceAtLeast(minPriceFloor)
         } else {
             entry + distance
         }
@@ -637,33 +700,35 @@ class GoldMarketViewModel(
             if (current.direction == TradeDirection.BUY) {
                 entry + distance * rrMultiple
             } else {
-                (entry - distance * rrMultiple).coerceAtLeast(0.01)
+                (entry - distance * rrMultiple).coerceAtLeast(minPriceFloor)
             }
         } else {
             RiskCalculator.parsePositiveDouble(current.takeProfitInput)
         }
         controls.value = controls.value.copy(
             riskInput = current.copy(
-                entryPriceInput = if (current.useLiveEntryAutomatically) formatPriceInput(entry) else current.entryPriceInput,
-                stopLossInput = formatPriceInput(sl),
-                takeProfitInput = tp?.let(::formatPriceInput) ?: current.takeProfitInput,
+                entryPriceInput = if (current.useLiveEntryAutomatically) formatPriceInput(entry, asset) else current.entryPriceInput,
+                stopLossInput = formatPriceInput(sl, asset),
+                takeProfitInput = tp?.let { formatPriceInput(it, asset) } ?: current.takeProfitInput,
             ),
         )
     }
 
     fun applyRewardRatio(rrMultiple: Double) {
+        val asset = controls.value.selectedAsset
         val entry = effectiveEntryPrice() ?: return
         val current = controls.value.riskInput
         val sl = RiskCalculator.parsePositiveDouble(current.stopLossInput) ?: return
         val slDist = abs(entry - sl)
         if (slDist <= 0.0) return
+        val minPriceFloor = asset.pipSize
         val tp = if (current.direction == TradeDirection.BUY) {
             entry + slDist * rrMultiple
         } else {
-            (entry - slDist * rrMultiple).coerceAtLeast(0.01)
+            (entry - slDist * rrMultiple).coerceAtLeast(minPriceFloor)
         }
         controls.value = controls.value.copy(
-            riskInput = current.copy(takeProfitInput = formatPriceInput(tp)),
+            riskInput = current.copy(takeProfitInput = formatPriceInput(tp, asset)),
         )
     }
 
@@ -693,8 +758,8 @@ class GoldMarketViewModel(
         return out.toString()
     }
 
-    private fun formatPriceInput(value: Double): String =
-        String.format(Locale.US, "%.2f", value)
+    private fun formatPriceInput(value: Double, asset: MarketAsset): String =
+        String.format(Locale.US, "%.${asset.priceDecimals}f", value)
 
     private fun resolveBanner(
         rateLimitSeconds: Int,
@@ -742,7 +807,12 @@ class GoldMarketViewModel(
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val db = GoldCacheDatabase.getInstance(application)
                     val api = XausApiService.create()
-                    val repo = GoldMarketRepository(api = api, dao = db.goldCacheDao())
+                    val yahooForexApi = YahooForexApiService.create()
+                    val repo = GoldMarketRepository(
+                        api = api,
+                        dao = db.goldCacheDao(),
+                        yahooForexApi = yahooForexApi,
+                    )
                     return GoldMarketViewModel(application = application, repository = repo) as T
                 }
             }

@@ -195,7 +195,8 @@ class AutoTradeRepository(
                         dailyPnl = 0.0,
                         monthlyPnl = 0.0,
                         drawdownPercent = 0.0,
-                        autoTradingEnabled = false,
+                        autoTradingEnabled = input.autoTradingEnabled &&
+                            (input.requestedMode == AccountMode.DEMO || input.realModeConfirmed),
                         riskLimitHalted = false,
                         riskHaltReason = null,
                         lotSize = input.lotSize.coerceIn(0.01, 100.0),
@@ -223,7 +224,7 @@ class AutoTradeRepository(
                         bridgeUrl = input.bridgeUrl.trim().ifEmpty { TradingAccount.DEFAULT_BRIDGE_URL }.take(300),
                         pairingTokenHash = tokenHash,
                         credentialFingerprint = fingerprint,
-                        allowedSymbolsCsv = "XAUUSD,BTCUSD",
+                        allowedSymbolsCsv = "XAUUSD,BTCUSD,GBPUSD,GBPJPY,EURUSD",
                         lastHeartbeatAtMillis = null,
                         createdAtMillis = now,
                         updatedAtMillis = now,
@@ -253,7 +254,10 @@ class AutoTradeRepository(
                 "dailyPnl" to 0.0,
                 "monthlyPnl" to 0.0,
                 "drawdownPercent" to 0.0,
-                "autoTradingEnabled" to false,
+                "autoTradingEnabled" to (
+                    input.autoTradingEnabled &&
+                        (input.requestedMode == AccountMode.DEMO || input.realModeConfirmed)
+                ),
                 "riskLimitHalted" to false,
                 "lotSize" to input.lotSize.coerceIn(0.01, 100.0),
                 "maxOpenPositions" to input.maxOpenPositions.coerceIn(1, 50).toLong(),
@@ -280,7 +284,7 @@ class AutoTradeRepository(
                 "bridgeUrl" to input.bridgeUrl.trim().ifEmpty { TradingAccount.DEFAULT_BRIDGE_URL }.take(300),
                 "pairingTokenHash" to tokenHash,
                 "credentialFingerprint" to fingerprint,
-                "allowedSymbols" to listOf("XAUUSD", "BTCUSD"),
+                "allowedSymbols" to listOf("XAUUSD", "BTCUSD", "GBPUSD", "GBPJPY", "EURUSD"),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
@@ -608,6 +612,8 @@ class AutoTradeRepository(
         candleTimestampSec: Long,
         referencePrice: Double,
         atr14: Double?,
+        timeframeTagOverride: String? = null,
+        timeframeLabelOverride: String? = null,
     ): Result<String> {
         var docPath = "local_trade_signals"
         return try {
@@ -619,10 +625,12 @@ class AutoTradeRepository(
             require(referencePrice > 0.0) { "Live reference price unavailable" }
 
             // Deterministic idempotent Signal ID prevents duplicate trade execution
-            val signalId = "SIG_${asset.name}_${timeframe.name}_${candleTimestampSec}_$direction"
+            val tfTag = timeframeTagOverride ?: timeframe.name
+            val tfLabel = timeframeLabelOverride ?: timeframe.label
+            val signalId = "SIG_${asset.name}_${tfTag}_${candleTimestampSec}_$direction"
             val slDist = atr14?.takeIf { it > 0.0 }?.times(1.5) ?: (referencePrice * 0.005)
-            val suggestedSl = if (direction == "BUY") (referencePrice - slDist).coerceAtLeast(0.01) else referencePrice + slDist
-            val suggestedTp = if (direction == "BUY") referencePrice + slDist * 2.0 else (referencePrice - slDist * 2.0).coerceAtLeast(0.01)
+            val suggestedSl = if (direction == "BUY") (referencePrice - slDist).coerceAtLeast(asset.pipSize) else referencePrice + slDist
+            val suggestedTp = if (direction == "BUY") referencePrice + slDist * 2.0 else (referencePrice - slDist * 2.0).coerceAtLeast(asset.pipSize)
 
             val uid = signedInUserIdOrNull()
             if (uid == null) {
@@ -636,8 +644,8 @@ class AutoTradeRepository(
                         userId = LOCAL_WORKSPACE_ID,
                         signalKey = signalId,
                         asset = asset.name,
-                        symbolHint = if (asset == MarketAsset.XAU) "XAUUSD" else "BTCUSD",
-                        timeframe = timeframe.label,
+                        symbolHint = asset.mtSymbol,
+                        timeframe = tfLabel,
                         direction = direction,
                         signalAction = summary.action.name,
                         referencePrice = referencePrice,
@@ -665,8 +673,8 @@ class AutoTradeRepository(
                 "userId" to uid,
                 "signalKey" to signalId,
                 "asset" to asset.name,
-                "symbolHint" to if (asset == MarketAsset.XAU) "XAUUSD" else "BTCUSD",
-                "timeframe" to timeframe.label,
+                "symbolHint" to asset.mtSymbol,
+                "timeframe" to tfLabel,
                 "direction" to direction,
                 "signalAction" to summary.action.name,
                 "referencePrice" to referencePrice,

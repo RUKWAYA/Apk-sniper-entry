@@ -49,6 +49,7 @@ import kotlin.math.min
 fun PerformanceStripCard(
     metrics: List<PerformanceMetric>,
     stretchColumns: Boolean,
+    asset: MarketAsset = MarketAsset.XAU,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMarketColors.current
@@ -82,6 +83,7 @@ fun PerformanceStripCard(
                 ordered.forEach { metric ->
                     PerformanceTile(
                         metric = metric,
+                        asset = asset,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -96,6 +98,7 @@ fun PerformanceStripCard(
                 ordered.forEach { metric ->
                     PerformanceTile(
                         metric = metric,
+                        asset = asset,
                         modifier = Modifier.widthIn(min = 98.dp),
                     )
                 }
@@ -107,6 +110,7 @@ fun PerformanceStripCard(
 @Composable
 private fun PerformanceTile(
     metric: PerformanceMetric,
+    asset: MarketAsset,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMarketColors.current
@@ -156,7 +160,7 @@ private fun PerformanceTile(
             maxLines = 1,
         )
         Text(
-            text = metric.changeAbsolute?.let { MarketFormatters.formatSignedPrice(it) }
+            text = metric.changeAbsolute?.let { MarketFormatters.formatSignedAssetPrice(it, asset) }
                 ?: stringResource(R.string.label_not_available),
             style = MarketTextStyles.monoMicro,
             color = valueColor.copy(alpha = 0.85f),
@@ -169,6 +173,7 @@ private fun PerformanceTile(
 fun MarketRangesCard(
     history: MarketHistory?,
     currentSpot: Double?,
+    asset: MarketAsset = MarketAsset.XAU,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMarketColors.current
@@ -198,21 +203,25 @@ fun MarketRangesCard(
             label = stringResource(R.string.range_day),
             range = history?.dayRange,
             currentPrice = currentSpot,
+            asset = asset,
         )
         RangeProgressRow(
             label = stringResource(R.string.range_week),
             range = history?.weekRange,
             currentPrice = currentSpot,
+            asset = asset,
         )
         RangeProgressRow(
             label = stringResource(R.string.range_month),
             range = history?.monthRange,
             currentPrice = currentSpot,
+            asset = asset,
         )
         RangeProgressRow(
             label = stringResource(R.string.range_52w),
             range = week52Range,
             currentPrice = currentSpot,
+            asset = asset,
         )
     }
 }
@@ -222,6 +231,7 @@ private fun RangeProgressRow(
     label: String,
     range: PriceRange?,
     currentPrice: Double?,
+    asset: MarketAsset,
 ) {
     val colors = LocalMarketColors.current
     val effectiveLow = if (range != null && currentPrice != null) min(range.low, currentPrice) else range?.low
@@ -301,12 +311,12 @@ private fun RangeProgressRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = MarketFormatters.formatUsd(effectiveLow),
+                text = MarketFormatters.formatAssetPrice(effectiveLow, asset),
                 style = MarketTextStyles.monoSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = MarketFormatters.formatUsd(effectiveHigh),
+                text = MarketFormatters.formatAssetPrice(effectiveHigh, asset),
                 style = MarketTextStyles.monoSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -350,6 +360,18 @@ fun BullionMetricsCard(
             stringResource(R.string.label_gold_mcap) to MarketFormatters.formatCompactUsd(spot?.goldMarketCapUsd),
             stringResource(R.string.label_spot_basis) to MarketFormatters.formatSignedPrice(basis),
         )
+        MarketAsset.GBPUSD,
+        MarketAsset.GBPJPY,
+        MarketAsset.EURUSD -> listOf(
+            stringResource(R.string.label_prev_close) to MarketFormatters.formatAssetPrice(previousClose, asset),
+            stringResource(R.string.label_chart_last) to MarketFormatters.formatAssetPrice(chartLastClose, asset),
+            stringResource(R.string.label_pip_size) to MarketFormatters.formatPrice(asset.pipSize, asset.priceDecimals),
+            stringResource(R.string.label_gbpusd) to MarketFormatters.formatAssetPrice(spot?.gbpUsd, MarketAsset.GBPUSD),
+            stringResource(R.string.label_gbpjpy) to MarketFormatters.formatAssetPrice(spot?.gbpJpy, MarketAsset.GBPJPY),
+            stringResource(R.string.label_eurusd) to MarketFormatters.formatAssetPrice(spot?.eurUsd, MarketAsset.EURUSD),
+            stringResource(R.string.label_gold_spot) to MarketFormatters.formatUsd(spot?.priceUsdOz),
+            stringResource(R.string.label_spot_basis) to MarketFormatters.formatSignedAssetPrice(basis, asset),
+        )
     }
 
     Column(
@@ -364,7 +386,11 @@ fun BullionMetricsCard(
     ) {
         Text(
             text = stringResource(
-                if (asset == MarketAsset.BTC) R.string.section_btc_metrics else R.string.section_gold_metrics
+                when {
+                    asset == MarketAsset.BTC -> R.string.section_btc_metrics
+                    asset.isForex -> R.string.section_fx_metrics
+                    else -> R.string.section_gold_metrics
+                }
             ),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,

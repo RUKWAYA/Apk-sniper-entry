@@ -12,6 +12,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -59,6 +61,9 @@ data class SpotQuoteEntity(
     val goldMarketCapUsd: Double?,
     val btcVsGoldMcapPct: Double?,
     val bitcoinGoldParityUsd: Double?,
+    val gbpUsd: Double? = null,
+    val gbpJpy: Double? = null,
+    val eurUsd: Double? = null,
     val updatedAtIso: String?,
     val priceAsOfIso: String?,
     val status: String,
@@ -184,7 +189,7 @@ interface GoldCacheDao {
         LocalTradeSignalEntity::class,
         LocalEaCommandEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class GoldCacheDatabase : RoomDatabase() {
@@ -195,6 +200,14 @@ abstract class GoldCacheDatabase : RoomDatabase() {
         @Volatile
         private var instance: GoldCacheDatabase? = null
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE spot_quote ADD COLUMN gbpUsd REAL")
+                db.execSQL("ALTER TABLE spot_quote ADD COLUMN gbpJpy REAL")
+                db.execSQL("ALTER TABLE spot_quote ADD COLUMN eurUsd REAL")
+            }
+        }
+
         fun getInstance(context: Context): GoldCacheDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -202,6 +215,7 @@ abstract class GoldCacheDatabase : RoomDatabase() {
                     GoldCacheDatabase::class.java,
                     "igicwacoinfx_gold_cache.db",
                 )
+                    .addMigrations(MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

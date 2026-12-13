@@ -99,6 +99,27 @@ fun GoldMarketScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = LocalMarketColors.current
 
+    val authUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val signedInUser = authUser
+    val workspaceId = signedInUser?.uid ?: AutoTradeRepository.LOCAL_WORKSPACE_ID
+    val context = LocalContext.current
+
+    val autoViewModel = key(workspaceId) {
+        viewModel<AutoTradeViewModel>(
+            key = "auto_trade_$workspaceId",
+            factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    AutoTradeViewModel(
+                        repository = AutoTradeRepository(context.applicationContext),
+                        currentUserId = workspaceId,
+                    ) as T
+            },
+        )
+    }
+    val autoState by autoViewModel.uiState.collectAsStateWithLifecycle()
+
     // Pause automatic polling cleanly whenever the app moves to the background
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -109,6 +130,29 @@ fun GoldMarketScreen(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.pollChartWhileActive(state.selectedAsset, state.selectedTimeframe)
         }
+    }
+
+    // Automatic 4-Timeframe Signal Flow Dispatcher: requires M1, M5, M15, and H1 to tell the same story
+    val liveRefPrice = state.activeSpotPrice ?: state.candles.lastOrNull()?.close
+    val autoEligibleSignature = remember(autoState.accounts) {
+        autoState.accounts
+            .filter { it.isSignalFlowEligible() }
+            .joinToString(",") { "${it.id}:${it.requestedMode}:${it.realModeConfirmed}" }
+    }
+    LaunchedEffect(
+        workspaceId,
+        state.selectedAsset,
+        state.multiTimeframeConsensus.alignedDirection,
+        state.multiTimeframeConsensus.latestBarTimestampSec,
+        autoEligibleSignature,
+    ) {
+        autoViewModel.evaluateAndDispatchSignalFlow(
+            asset = state.selectedAsset,
+            consensus = state.multiTimeframeConsensus,
+            referencePrice = liveRefPrice,
+            atr14 = state.atr14,
+            accounts = autoState.accounts,
+        )
     }
 
     BoxWithConstraints(
@@ -293,6 +337,10 @@ fun GoldMarketScreen(
                     ExpandedTerminalLayout(
                         state = state,
                         viewModel = viewModel,
+                        autoState = autoState,
+                        autoViewModel = autoViewModel,
+                        isCloudSignedIn = signedInUser != null,
+                        userEmail = signedInUser?.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
@@ -302,6 +350,10 @@ fun GoldMarketScreen(
                     MediumTabletLayout(
                         state = state,
                         viewModel = viewModel,
+                        autoState = autoState,
+                        autoViewModel = autoViewModel,
+                        isCloudSignedIn = signedInUser != null,
+                        userEmail = signedInUser?.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
@@ -311,6 +363,10 @@ fun GoldMarketScreen(
                     CompactPhoneLayout(
                         state = state,
                         viewModel = viewModel,
+                        autoState = autoState,
+                        autoViewModel = autoViewModel,
+                        isCloudSignedIn = signedInUser != null,
+                        userEmail = signedInUser?.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
@@ -324,6 +380,10 @@ fun GoldMarketScreen(
 private fun ExpandedTerminalLayout(
     state: GoldMarketUiState,
     viewModel: GoldMarketViewModel,
+    autoState: AutoTradeUiState,
+    autoViewModel: AutoTradeViewModel,
+    isCloudSignedIn: Boolean,
+    userEmail: String?,
     viewportHeight: Dp,
     contentPadding: PaddingValues,
 ) {
@@ -395,6 +455,7 @@ private fun ExpandedTerminalLayout(
                 PerformanceStripCard(
                     metrics = state.performanceMetrics,
                     stretchColumns = true,
+                    asset = state.selectedAsset,
                 )
                 AttributionFooter()
                 Spacer(modifier = Modifier.height(12.dp))
@@ -415,11 +476,18 @@ private fun ExpandedTerminalLayout(
                     onToggleTable = viewModel::toggleIndicatorsTableExpanded,
                 )
                 RiskManagementCardSection(state = state, viewModel = viewModel)
-                AutoTradeSectionHost(state = state)
+                AutoTradeSectionHost(
+                    state = state,
+                    autoState = autoState,
+                    autoViewModel = autoViewModel,
+                    isCloudSignedIn = isCloudSignedIn,
+                    userEmail = userEmail,
+                )
                 RecommendedIbBrokersCard()
                 MarketRangesCard(
                     history = state.history,
                     currentSpot = state.activeSpotPrice,
+                    asset = state.selectedAsset,
                 )
                 BullionMetricsCard(
                     asset = state.selectedAsset,
@@ -437,6 +505,10 @@ private fun ExpandedTerminalLayout(
 private fun MediumTabletLayout(
     state: GoldMarketUiState,
     viewModel: GoldMarketViewModel,
+    autoState: AutoTradeUiState,
+    autoViewModel: AutoTradeViewModel,
+    isCloudSignedIn: Boolean,
+    userEmail: String?,
     viewportHeight: Dp,
     contentPadding: PaddingValues,
 ) {
@@ -502,6 +574,7 @@ private fun MediumTabletLayout(
             PerformanceStripCard(
                 metrics = state.performanceMetrics,
                 stretchColumns = true,
+                asset = state.selectedAsset,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Row(
@@ -525,6 +598,7 @@ private fun MediumTabletLayout(
                     MarketRangesCard(
                         history = state.history,
                         currentSpot = state.activeSpotPrice,
+                        asset = state.selectedAsset,
                     )
                     BullionMetricsCard(
                         asset = state.selectedAsset,
@@ -541,6 +615,10 @@ private fun MediumTabletLayout(
             )
             AutoTradeSectionHost(
                 state = state,
+                autoState = autoState,
+                autoViewModel = autoViewModel,
+                isCloudSignedIn = isCloudSignedIn,
+                userEmail = userEmail,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             RecommendedIbBrokersCard(
@@ -555,6 +633,10 @@ private fun MediumTabletLayout(
 private fun CompactPhoneLayout(
     state: GoldMarketUiState,
     viewModel: GoldMarketViewModel,
+    autoState: AutoTradeUiState,
+    autoViewModel: AutoTradeViewModel,
+    isCloudSignedIn: Boolean,
+    userEmail: String?,
     viewportHeight: Dp,
     contentPadding: PaddingValues,
 ) {
@@ -595,7 +677,10 @@ private fun CompactPhoneLayout(
 
         when (state.selectedMobileTab) {
             MobileSectionTab.CHART -> {
+                val armedCount = autoState.accounts.count { it.autoTradingEnabled && !it.riskLimitHalted }
                 AutoTradeQuickEntryStrip(
+                    armedAccountsCount = armedCount,
+                    totalAccountsCount = autoState.accounts.size,
                     onOpenAutoTrade = { viewModel.selectMobileTab(MobileSectionTab.AUTO_TRADE) },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -624,6 +709,7 @@ private fun CompactPhoneLayout(
                 PerformanceStripCard(
                     metrics = state.performanceMetrics,
                     stretchColumns = false,
+                    asset = state.selectedAsset,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 TechnicalSignalCard(
@@ -647,6 +733,7 @@ private fun CompactPhoneLayout(
                 PerformanceStripCard(
                     metrics = state.performanceMetrics,
                     stretchColumns = false,
+                    asset = state.selectedAsset,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
@@ -663,11 +750,13 @@ private fun CompactPhoneLayout(
                 PerformanceStripCard(
                     metrics = state.performanceMetrics,
                     stretchColumns = false,
+                    asset = state.selectedAsset,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 MarketRangesCard(
                     history = state.history,
                     currentSpot = state.activeSpotPrice,
+                    asset = state.selectedAsset,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 BullionMetricsCard(
@@ -685,6 +774,10 @@ private fun CompactPhoneLayout(
             MobileSectionTab.AUTO_TRADE -> {
                 AutoTradeSectionHost(
                     state = state,
+                    autoState = autoState,
+                    autoViewModel = autoViewModel,
+                    isCloudSignedIn = isCloudSignedIn,
+                    userEmail = userEmail,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 RecommendedIbBrokersCard(
@@ -699,6 +792,8 @@ private fun CompactPhoneLayout(
 
 @Composable
 private fun AutoTradeQuickEntryStrip(
+    armedAccountsCount: Int,
+    totalAccountsCount: Int,
     onOpenAutoTrade: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -745,9 +840,13 @@ private fun AutoTradeQuickEntryStrip(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Connect MT4 & MT5 · No login needed",
+                    text = when {
+                        armedAccountsCount > 0 -> "$armedAccountsCount account(s) armed · Auto-trading on signal flow"
+                        totalAccountsCount > 0 -> "$totalAccountsCount account(s) linked · Tap to arm Auto Trading"
+                        else -> "Connect MT4 & MT5 · No login needed"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textMuted,
+                    color = if (armedAccountsCount > 0) colors.bullish else colors.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -764,57 +863,37 @@ private fun AutoTradeQuickEntryStrip(
 @Composable
 private fun AutoTradeSectionHost(
     state: GoldMarketUiState,
+    autoState: AutoTradeUiState,
+    autoViewModel: AutoTradeViewModel,
+    isCloudSignedIn: Boolean,
+    userEmail: String?,
     modifier: Modifier = Modifier,
 ) {
-    val authUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-
-    val signedInUser = authUser
-    val workspaceId = signedInUser?.uid ?: AutoTradeRepository.LOCAL_WORKSPACE_ID
-
-    val context = LocalContext.current
-    key(workspaceId) {
-        val autoViewModel: AutoTradeViewModel = viewModel(
-            key = "auto_trade_$workspaceId",
-            factory = object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                    AutoTradeViewModel(
-                        repository = AutoTradeRepository(context.applicationContext),
-                        currentUserId = workspaceId,
-                    ) as T
-            },
-        )
-        val autoState by autoViewModel.uiState.collectAsStateWithLifecycle()
-
-        AutoTradeDashboardSection(
-            autoState = autoState,
-            isCloudSignedIn = signedInUser != null,
-            userEmail = signedInUser?.email,
-            activeAsset = state.selectedAsset,
-            activeTimeframe = state.selectedTimeframe,
-            technicalSummary = state.technicalSummary,
-            latestCandleTimestampSec = state.candles.lastOrNull()?.timestampSec,
-            activeSpotPrice = state.activeSpotPrice ?: state.candles.lastOrNull()?.close,
-            atr14 = state.atr14,
-            getSavedEaToken = autoViewModel::getSavedEaToken,
-            onSelectAccount = autoViewModel::selectAccount,
-            onCreateAccount = autoViewModel::createAccount,
-            onSaveProtection = autoViewModel::saveProtectionSettings,
-            onToggleAutoTrading = autoViewModel::toggleAutoTrading,
-            onRequestModeSwitch = autoViewModel::requestModeSwitch,
-            onConfirmRealMode = autoViewModel::confirmRealModeSwitch,
-            onDismissRealMode = autoViewModel::dismissRealModeDialog,
-            onDisconnectAccount = autoViewModel::disconnectAccount,
-            onReconnectAccount = autoViewModel::reconnectAccount,
-            onDeleteAccount = autoViewModel::deleteAccount,
-            onPublishLiveSignal = autoViewModel::publishLiveSignal,
-            onEmergencyCloseAll = autoViewModel::emergencyCloseAll,
-            onDismissCredentialsDialog = autoViewModel::dismissCredentialsDialog,
-            onClearBanner = autoViewModel::clearBanner,
-            modifier = modifier,
-        )
-    }
+    AutoTradeDashboardSection(
+        autoState = autoState,
+        isCloudSignedIn = isCloudSignedIn,
+        userEmail = userEmail,
+        activeAsset = state.selectedAsset,
+        multiTimeframeConsensus = state.multiTimeframeConsensus,
+        activeSpotPrice = state.activeSpotPrice ?: state.candles.lastOrNull()?.close,
+        atr14 = state.atr14,
+        getSavedEaToken = autoViewModel::getSavedEaToken,
+        onSelectAccount = autoViewModel::selectAccount,
+        onCreateAccount = autoViewModel::createAccount,
+        onSaveProtection = autoViewModel::saveProtectionSettings,
+        onToggleAutoTrading = autoViewModel::toggleAutoTrading,
+        onRequestModeSwitch = autoViewModel::requestModeSwitch,
+        onConfirmRealMode = autoViewModel::confirmRealModeSwitch,
+        onDismissRealMode = autoViewModel::dismissRealModeDialog,
+        onDisconnectAccount = autoViewModel::disconnectAccount,
+        onReconnectAccount = autoViewModel::reconnectAccount,
+        onDeleteAccount = autoViewModel::deleteAccount,
+        onPublishLiveSignal = autoViewModel::publishLiveSignal,
+        onEmergencyCloseAll = autoViewModel::emergencyCloseAll,
+        onDismissCredentialsDialog = autoViewModel::dismissCredentialsDialog,
+        onClearBanner = autoViewModel::clearBanner,
+        modifier = modifier,
+    )
 }
 
 @Composable

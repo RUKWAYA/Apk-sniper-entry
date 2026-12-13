@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Sniper Entry</string>
     <string name="brand_wordmark">SNIPER ENTRY</string>
-    <string name="brand_subtitle">GOLD &amp; BTC TERMINAL</string>
+    <string name="brand_subtitle">MULTI-ASSET TERMINAL</string>
     <string name="instrument_pair">XAU/USD</string>
     <string name="instrument_name">Gold Spot · US Dollar</string>
     <string name="unit_troy_oz">USD / troy oz</string>
@@ -10,8 +10,8 @@
     <string name="unit_btc">USD / BTC</string>
     <string name="asset_short_gold">GOLD</string>
     <string name="asset_short_btc">BTC</string>
-    <string name="source_attribution">Data by XAUS API (xaus.com) · Indicative feed</string>
-    <string name="disclaimer_technical">Technical signals are calculated deterministically from live XAUS OHLC candles and are not financial advice.</string>
+    <string name="source_attribution">Data by XAUS API &amp; Market FX Feed · Indicative quotes</string>
+    <string name="disclaimer_technical">Technical signals are calculated deterministically from live market OHLC candles and are not financial advice.</string>
 
     <!-- Actions & content descriptions -->
     <string name="cd_brand_logo">Sniper Entry gold emblem</string>
@@ -45,6 +45,7 @@
     <string name="section_market_ranges">Price Ranges</string>
     <string name="section_gold_metrics">Bullion &amp; Cross Metrics</string>
     <string name="section_btc_metrics">Bitcoin &amp; Gold Cross Metrics</string>
+    <string name="section_fx_metrics">Forex Pair &amp; Cross Rates</string>
     <string name="section_moving_averages">Moving Averages</string>
     <string name="section_oscillators">Oscillators</string>
     <string name="section_chart_overlays">Overlays</string>
@@ -107,8 +108,8 @@
     <string name="overlay_ema20">EMA 20</string>
     <string name="overlay_ema50">EMA 50</string>
     <string name="overlay_volume">VOL</string>
-    <string name="label_resampled_h4">H4 built from real H1 XAUS candles</string>
-    <string name="label_chart_feed_note">OHLC candles: XAUS /chart · Spot: /spot</string>
+    <string name="label_resampled_h4">H4 built from real H1 market candles</string>
+    <string name="label_chart_feed_note">OHLC candles: Live Feed · Spot: Real-time</string>
     <string name="label_spot_basis">Basis</string>
     <string name="label_per_gram">Per Gram</string>
     <string name="label_per_kg">Per Kilogram</string>
@@ -118,6 +119,10 @@
     <string name="label_paxg">PAX Gold (PAXG)</string>
     <string name="label_btc_spot">Bitcoin (BTC/USD)</string>
     <string name="label_gold_spot">Gold Spot (XAU/USD)</string>
+    <string name="label_gbpusd">GBP / USD</string>
+    <string name="label_gbpjpy">GBP / JPY</string>
+    <string name="label_eurusd">EUR / USD</string>
+    <string name="label_pip_size">1 Pip Size</string>
     <string name="label_btc_gold">BTC in Gold</string>
     <string name="label_btc_gold_kg">BTC in Gold (kg)</string>
     <string name="label_btc_mcap">BTC Market Cap</string>
@@ -146,10 +151,10 @@
     <string name="label_max_loss_budget">Max Loss Budget</string>
     <string name="label_direction">Trade Side</string>
     <string name="label_sync_signal">Sync Signal</string>
-    <string name="label_entry_price">Entry Price ($)</string>
+    <string name="label_entry_price">Entry Price</string>
     <string name="label_use_live">Live</string>
-    <string name="label_stop_loss">Stop Loss ($)</string>
-    <string name="label_take_profit">Take Profit ($)</string>
+    <string name="label_stop_loss">Stop Loss</string>
+    <string name="label_take_profit">Take Profit</string>
     <string name="label_leverage">Leverage</string>
     <string name="label_recommended_lot">Safe Lot Size</string>
     <string name="label_recommended_btc">Safe Position Size</string>
@@ -167,7 +172,7 @@
     <string name="risk_badge_safe">DISCIPLINED</string>
     <string name="risk_badge_elevated">ELEVATED</string>
     <string name="risk_badge_high">HIGH RISK</string>
-    <string name="risk_warning_min_lot">Account / SL too small for 0.01 min lot (1 oz): 0.01 lot risks %1$s (%2$s). Tighten SL or raise account size.</string>
+    <string name="risk_warning_min_lot">Account / SL too small for 0.01 min lot: 0.01 lot risks %1$s (%2$s). Tighten SL or raise account size.</string>
     <string name="risk_warning_margin">Required margin (%1$s) exceeds your %2$s balance at %3$dx leverage. Raise leverage or widen SL.</string>
     <string name="risk_warning_direction">For %1$s, Stop Loss must be %2$s Entry and Take Profit %3$s Entry.</string>
     <string name="risk_prompt_enter_sl">Select an SL preset or enter your Stop Loss price to compute your exact lot size.</string>

@@ -342,6 +342,7 @@ fun InteractiveCandlestickCard(
 
         // OHLCV HUD Bar
         OhlcvHudBar(
+            asset = asset,
             candle = activeCandle,
             timeframe = timeframe,
             isInspecting = isInspecting,
@@ -521,6 +522,7 @@ fun InteractiveCandlestickCard(
                         val plotBottom = (size.height - xAxisHeight).coerceAtLeast(topPadding + 20f)
 
                         drawCandlestickChart(
+                            asset = asset,
                             candles = candles,
                             ema9 = ema9,
                             ema20 = ema20,
@@ -616,7 +618,7 @@ fun InteractiveCandlestickCard(
             if (candles.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 val basisText = spotVsChartBasis?.let {
-                    " · ${stringResource(R.string.label_spot_basis)} ${MarketFormatters.formatSignedPrice(it)}"
+                    " · ${stringResource(R.string.label_spot_basis)} ${MarketFormatters.formatSignedAssetPrice(it, asset)}"
                 }.orEmpty()
                 Text(
                     text = "${candles.size} bars$basisText",
@@ -677,6 +679,7 @@ private fun OverlayToggleChip(
 
 @Composable
 private fun OhlcvHudBar(
+    asset: MarketAsset,
     candle: GoldCandle?,
     timeframe: Timeframe,
     isInspecting: Boolean,
@@ -730,10 +733,10 @@ private fun OhlcvHudBar(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OhlcDatum("O", candle.open, candleColor, colors.textMuted)
-                    OhlcDatum("H", candle.high, candleColor, colors.textMuted)
-                    OhlcDatum("L", candle.low, candleColor, colors.textMuted)
-                    OhlcDatum("C", candle.close, candleColor, colors.textMuted)
+                    OhlcDatum("O", candle.open, asset.priceDecimals, candleColor, colors.textMuted)
+                    OhlcDatum("H", candle.high, asset.priceDecimals, candleColor, colors.textMuted)
+                    OhlcDatum("L", candle.low, asset.priceDecimals, candleColor, colors.textMuted)
+                    OhlcDatum("C", candle.close, asset.priceDecimals, candleColor, colors.textMuted)
                 }
             }
             if (isInspecting || crosshairModeLocked) {
@@ -763,13 +766,14 @@ private fun OhlcvHudBar(
 private fun OhlcDatum(
     key: String,
     value: Double,
+    decimals: Int,
     valueColor: Color,
     keyColor: Color,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(text = key, style = MarketTextStyles.monoSmall, color = keyColor)
         Text(
-            text = MarketFormatters.formatPrice(value),
+            text = MarketFormatters.formatPrice(value, decimals),
             style = MarketTextStyles.monoSmall.copy(fontWeight = FontWeight.SemiBold),
             color = valueColor,
         )
@@ -777,6 +781,7 @@ private fun OhlcDatum(
 }
 
 private fun DrawScope.drawCandlestickChart(
+    asset: MarketAsset,
     candles: List<GoldCandle>,
     ema9: List<Double?>,
     ema20: List<Double?>,
@@ -825,11 +830,13 @@ private fun DrawScope.drawCandlestickChart(
     }
 
     if (!minPrice.isFinite() || !maxPrice.isFinite()) return
-    val rawSpan = (maxPrice - minPrice).coerceAtLeast(maxPrice * 0.0005).coerceAtLeast(0.5)
+    val rawSpan = (maxPrice - minPrice)
+        .coerceAtLeast(maxPrice * 0.0005)
+        .coerceAtLeast(asset.pipSize * 4.0)
     val pad = rawSpan * 0.11
     val scaleMin = minPrice - pad
     val scaleMax = maxPrice + pad
-    val scaleSpan = (scaleMax - scaleMin).coerceAtLeast(0.01)
+    val scaleSpan = (scaleMax - scaleMin).coerceAtLeast(asset.pipSize)
 
     val drawVolume = overlays.showVolume && maxVolume > 0.0
     val totalPlotHeight = (plotBottom - topPadding).coerceAtLeast(24f)
@@ -876,7 +883,7 @@ private fun DrawScope.drawCandlestickChart(
             strokeWidth = 1f,
             pathEffect = dashGrid,
         )
-        val label = MarketFormatters.formatPrice(price)
+        val label = MarketFormatters.formatPrice(price, asset.priceDecimals)
         val measured = textMeasurer.measure(label, style = axisTextStyle)
         drawText(
             textLayoutResult = measured,
@@ -1026,7 +1033,7 @@ private fun DrawScope.drawCandlestickChart(
     val lastColor = if (lastCandle.isBullish) colors.bullish else colors.bearish
     val lastY = priceToY(lastCandle.close).coerceIn(topPadding + 8f, priceBottom - 8f)
     drawAxisPricePill(
-        text = MarketFormatters.formatPrice(lastCandle.close),
+        text = MarketFormatters.formatPrice(lastCandle.close, asset.priceDecimals),
         centerY = lastY,
         plotWidth = plotWidth,
         axisWidth = axisWidth,
@@ -1072,7 +1079,7 @@ private fun DrawScope.drawCandlestickChart(
             )
 
             drawAxisPricePill(
-                text = MarketFormatters.formatPrice(cursorPrice),
+                text = MarketFormatters.formatPrice(cursorPrice, asset.priceDecimals),
                 centerY = cy,
                 plotWidth = plotWidth,
                 axisWidth = axisWidth,

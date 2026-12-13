@@ -3,10 +3,67 @@ package com.example.domain.model
 enum class MarketAsset(
     val apiSymbol: String,
     val pairLabel: String,
+    val mtSymbol: String,
+    val displayName: String,
+    val quoteUnit: String,
+    val priceDecimals: Int,
+    val pipSize: Double,
     val is24x7Utc: Boolean,
+    val isForex: Boolean = false,
 ) {
-    XAU(apiSymbol = "xau", pairLabel = "XAU/USD", is24x7Utc = false),
-    BTC(apiSymbol = "bitcoin", pairLabel = "BTC/USD", is24x7Utc = true),
+    XAU(
+        apiSymbol = "xau",
+        pairLabel = "XAU/USD",
+        mtSymbol = "XAUUSD",
+        displayName = "Gold Spot · US Dollar",
+        quoteUnit = "USD / troy oz",
+        priceDecimals = 2,
+        pipSize = 0.10,
+        is24x7Utc = false,
+    ),
+    BTC(
+        apiSymbol = "bitcoin",
+        pairLabel = "BTC/USD",
+        mtSymbol = "BTCUSD",
+        displayName = "Bitcoin · US Dollar",
+        quoteUnit = "USD / BTC",
+        priceDecimals = 2,
+        pipSize = 1.0,
+        is24x7Utc = true,
+    ),
+    GBPUSD(
+        apiSymbol = "GBPUSD=X",
+        pairLabel = "GBP/USD",
+        mtSymbol = "GBPUSD",
+        displayName = "British Pound · US Dollar",
+        quoteUnit = "USD / GBP",
+        priceDecimals = 5,
+        pipSize = 0.0001,
+        is24x7Utc = false,
+        isForex = true,
+    ),
+    GBPJPY(
+        apiSymbol = "GBPJPY=X",
+        pairLabel = "GBP/JPY",
+        mtSymbol = "GBPJPY",
+        displayName = "British Pound · Japanese Yen",
+        quoteUnit = "JPY / GBP",
+        priceDecimals = 3,
+        pipSize = 0.01,
+        is24x7Utc = false,
+        isForex = true,
+    ),
+    EURUSD(
+        apiSymbol = "EURUSD=X",
+        pairLabel = "EUR/USD",
+        mtSymbol = "EURUSD",
+        displayName = "Euro · US Dollar",
+        quoteUnit = "USD / EUR",
+        priceDecimals = 5,
+        pipSize = 0.0001,
+        is24x7Utc = false,
+        isForex = true,
+    ),
 }
 
 enum class Timeframe(
@@ -179,14 +236,20 @@ data class SpotQuote(
     val goldMarketCapUsd: Double?,
     val btcVsGoldMcapPct: Double?,
     val bitcoinGoldParityUsd: Double?,
+    val gbpUsd: Double? = null,
+    val gbpJpy: Double? = null,
+    val eurUsd: Double? = null,
     val updatedAtIso: String?,
     val priceAsOfIso: String?,
     val dataState: DataState,
     val fetchedAtMillis: Long,
 ) {
     fun priceFor(asset: MarketAsset): Double? = when (asset) {
-        MarketAsset.XAU -> priceUsdOz
-        MarketAsset.BTC -> btcUsd
+        MarketAsset.XAU -> priceUsdOz.takeIf { it > 0.0 }
+        MarketAsset.BTC -> btcUsd?.takeIf { it > 0.0 }
+        MarketAsset.GBPUSD -> gbpUsd?.takeIf { it > 0.0 }
+        MarketAsset.GBPJPY -> gbpJpy?.takeIf { it > 0.0 }
+        MarketAsset.EURUSD -> eurUsd?.takeIf { it > 0.0 }
     }
 }
 
@@ -288,6 +351,55 @@ data class TechnicalSummary(
             oscSellCount = 0,
             indicators = emptyList(),
             evaluatedCandleCount = candleCount,
+        )
+    }
+}
+
+data class TimeframeSignalCheck(
+    val timeframe: Timeframe,
+    val action: SignalAction,
+    val score: Float,
+    val candleTimestampSec: Long?,
+) {
+    val direction: TradeDirection?
+        get() = when (action) {
+            SignalAction.BUY, SignalAction.STRONG_BUY -> TradeDirection.BUY
+            SignalAction.SELL, SignalAction.STRONG_SELL -> TradeDirection.SELL
+            else -> null
+        }
+}
+
+data class MultiTimeframeConsensus(
+    val checks: List<TimeframeSignalCheck> = emptyList(),
+    val alignedDirection: TradeDirection? = null,
+    val decisionAction: SignalAction = SignalAction.UNAVAILABLE,
+    val averageScore: Float = 0f,
+    val latestBarTimestampSec: Long? = null,
+) {
+    val isAligned: Boolean
+        get() = alignedDirection != null && checks.size == REQUIRED_TIMEFRAMES.size
+
+    companion object {
+        val REQUIRED_TIMEFRAMES: List<Timeframe> = listOf(
+            Timeframe.M1,
+            Timeframe.M5,
+            Timeframe.M15,
+            Timeframe.H1,
+        )
+
+        fun unavailable(): MultiTimeframeConsensus = MultiTimeframeConsensus(
+            checks = REQUIRED_TIMEFRAMES.map { tf ->
+                TimeframeSignalCheck(
+                    timeframe = tf,
+                    action = SignalAction.UNAVAILABLE,
+                    score = 0f,
+                    candleTimestampSec = null,
+                )
+            },
+            alignedDirection = null,
+            decisionAction = SignalAction.UNAVAILABLE,
+            averageScore = 0f,
+            latestBarTimestampSec = null,
         )
     }
 }

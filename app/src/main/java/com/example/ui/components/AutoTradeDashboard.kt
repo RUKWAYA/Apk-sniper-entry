@@ -64,10 +64,10 @@ import com.example.domain.model.AccountCreationInput
 import com.example.domain.model.AccountMode
 import com.example.domain.model.EaConnectionStatus
 import com.example.domain.model.MarketAsset
+import com.example.domain.model.MultiTimeframeConsensus
 import com.example.domain.model.ProtectionUpdateInput
 import com.example.domain.model.SignalAction
-import com.example.domain.model.TechnicalSummary
-import com.example.domain.model.Timeframe
+import com.example.domain.model.TradeDirection
 import com.example.domain.model.TradingAccount
 import com.example.ui.AutoTradeUiState
 import com.example.ui.FirestoreStreamState
@@ -82,9 +82,7 @@ fun AutoTradeDashboardSection(
     isCloudSignedIn: Boolean,
     userEmail: String?,
     activeAsset: MarketAsset,
-    activeTimeframe: Timeframe,
-    technicalSummary: TechnicalSummary,
-    latestCandleTimestampSec: Long?,
+    multiTimeframeConsensus: MultiTimeframeConsensus,
     activeSpotPrice: Double?,
     atr14: Double?,
     getSavedEaToken: (String) -> String?,
@@ -98,7 +96,7 @@ fun AutoTradeDashboardSection(
     onDisconnectAccount: (String) -> Unit,
     onReconnectAccount: (TradingAccount, String) -> Unit,
     onDeleteAccount: (String) -> Unit,
-    onPublishLiveSignal: (MarketAsset, Timeframe, TechnicalSummary, Long, Double, Double?) -> Unit,
+    onPublishLiveSignal: (MarketAsset, MultiTimeframeConsensus, Double, Double?) -> Unit,
     onEmergencyCloseAll: (String) -> Unit,
     onDismissCredentialsDialog: () -> Unit,
     onClearBanner: () -> Unit,
@@ -554,19 +552,83 @@ fun AutoTradeDashboardSection(
                     )
                 }
 
-                // Queue Live Platform Signal to EA
-                val isActionableSignal = technicalSummary.action in setOf(
-                    SignalAction.BUY, SignalAction.STRONG_BUY, SignalAction.SELL, SignalAction.STRONG_SELL
-                ) && latestCandleTimestampSec != null && (activeSpotPrice ?: 0.0) > 0.0
+                // 4-Timeframe Alignment Check (1m, 5m, 15m, 1h must agree on BUY or SELL)
+                val alignedDirection = multiTimeframeConsensus.alignedDirection
+                val isActionableSignal = multiTimeframeConsensus.isAligned && (activeSpotPrice ?: 0.0) > 0.0
+                val signalFlowActive = selectedAccount.isSignalFlowEligible()
+                val flowAccent = when {
+                    !signalFlowActive -> colors.textMuted
+                    alignedDirection == TradeDirection.BUY -> colors.bullish
+                    alignedDirection == TradeDirection.SELL -> colors.bearish
+                    else -> colors.goldAccent
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(flowAccent.copy(alpha = 0.12f))
+                        .border(1.dp, flowAccent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("signal_flow_status_banner"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = when {
+                            !signalFlowActive -> "Signal Flow: PAUSED · Turn Auto Trading ON to trade signals"
+                            alignedDirection != null ->
+                                "4-TF Signal Flow: ALL ${alignedDirection.name} (${activeAsset.pairLabel}) · Auto-Trading"
+                            else -> "4-TF Entry Guard: Checking 1m · 5m · 15m · 1h alignment"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = flowAccent,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        multiTimeframeConsensus.checks.forEach { check ->
+                            val pillColor = when (check.direction) {
+                                TradeDirection.BUY -> colors.bullish
+                                TradeDirection.SELL -> colors.bearish
+                                null -> colors.textMuted
+                            }
+                            val verdictText = when {
+                                check.direction == TradeDirection.BUY -> "BUY"
+                                check.direction == TradeDirection.SELL -> "SELL"
+                                check.action == SignalAction.NEUTRAL -> "MIX"
+                                else -> "..."
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(pillColor.copy(alpha = 0.14f))
+                                    .border(1.dp, pillColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = check.timeframe.apiInterval.uppercase(Locale.US),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted,
+                                )
+                                Text(
+                                    text = verdictText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = pillColor,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Button(
                     onClick = {
-                        if (latestCandleTimestampSec != null && activeSpotPrice != null) {
+                        if (activeSpotPrice != null) {
                             onPublishLiveSignal(
                                 activeAsset,
-                                activeTimeframe,
-                                technicalSummary,
-                                latestCandleTimestampSec,
+                                multiTimeframeConsensus,
                                 activeSpotPrice,
                                 atr14,
                             )
@@ -586,10 +648,10 @@ fun AutoTradeDashboardSection(
                     Icon(Icons.Outlined.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isActionableSignal) {
-                            "Sync ${activeAsset.pairLabel} ${activeTimeframe.label} (${technicalSummary.action.name}) to EA"
+                        text = if (isActionableSignal && alignedDirection != null) {
+                            "Sync 4-TF ${alignedDirection.name}: ${activeAsset.pairLabel}"
                         } else {
-                            "Waiting for actionable BUY/SELL signal"
+                            "Waiting for 1m · 5m · 15m · 1h Confirmation"
                         },
                         fontWeight = FontWeight.Bold,
                     )

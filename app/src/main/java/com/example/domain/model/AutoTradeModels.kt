@@ -138,7 +138,7 @@ data class TradingAccount(
     val bridgeUrl: String = DEFAULT_BRIDGE_URL,
     val pairingTokenHash: String = "",
     val credentialFingerprint: String = "",
-    val allowedSymbols: List<String> = listOf("XAUUSD", "BTCUSD"),
+    val allowedSymbols: List<String> = listOf("XAUUSD", "BTCUSD", "GBPUSD", "GBPJPY", "EURUSD"),
     @ServerTimestamp val lastHeartbeatAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -175,6 +175,12 @@ data class TradingAccount(
         if (detected == DetectedAccountType.UNKNOWN) return false
         return detected.name != requestedModeEnum().name
     }
+
+    fun isSignalFlowEligible(): Boolean =
+        autoTradingEnabled &&
+            !riskLimitHalted &&
+            eaStatus != EaConnectionStatus.DISCONNECTED.name &&
+            (requestedMode != AccountMode.REAL.name || realModeConfirmed)
 
     companion object {
         const val HEARTBEAT_FRESH_MS = 45_000L
@@ -278,6 +284,7 @@ data class AccountCreationInput(
     val brokerPassword: String,
     val requestedMode: AccountMode,
     val realModeConfirmed: Boolean,
+    val autoTradingEnabled: Boolean = true,
     val lotSize: Double,
     val maxOpenPositions: Int,
     val stopLossMode: StopLossMode,

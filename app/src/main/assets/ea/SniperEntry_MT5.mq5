@@ -24,12 +24,17 @@ input int    InpPollSeconds      = 3;           // Heartbeat & Signal poll inter
 input ulong  InpMagicNumber      = 261215;      // Unique MT5 EA Magic Number
 input int    InpDeviationPoints  = 30;          // Max deviation in points
 
-//--- Fallback Local Defaults (overridden dynamically by Cloud App settings)
-input bool   InpAllowAutoTrade   = true;        // Master local safety switch
-input double InpDefaultLots      = 0.01;
-input double InpDefaultSlPips    = 30.0;
-input double InpDefaultTpPips    = 60.0;
-input bool   InpRequireStopLoss  = true;
+//--- Fallback Local Defaults & Direct Signal Flow (works even in No-Login Mode)
+input bool            InpAllowAutoTrade     = true;       // Master local safety switch
+input bool            InpDirectSignalFlow   = true;       // Trade live chart signals directly when Cloud UID/Token blank
+input bool            InpRequireAllFourTf   = true;       // Entry must confirm 1m, 5m, 15m, and 1h all agree
+input bool            InpConfirmRealDirect  = false;      // Must be true to auto-trade REAL account in No-Login Mode
+input ENUM_TIMEFRAMES InpSignalTimeframe    = PERIOD_M15; // Fallback single timeframe when 4-TF check disabled
+input double          InpDefaultLots        = 0.01;
+input int             InpDefaultMaxOpen     = 2;
+input double          InpDefaultSlPips      = 30.0;
+input double          InpDefaultTpPips      = 60.0;
+input bool            InpRequireStopLoss    = true;
 
 //--- Runtime State
 datetime g_lastPollTime          = 0;
@@ -68,23 +73,49 @@ double   g_cfgPartialPct         = 50.0;
 double   g_cfgMaxDailyLossPct    = 3.0;
 double   g_cfgMaxDrawdownPct     = 10.0;
 
+string   g_lastSignalAction      = "WAIT_4TF";
+double   g_lastSignalScore       = 0.0;
+string   g_tfM1Status            = "WAIT";
+string   g_tfM5Status            = "WAIT";
+string   g_tfM15Status           = "WAIT";
+string   g_tfH1Status            = "WAIT";
 string   g_executedFile          = "SniperEntry_MT5_ExecutedSignals.txt";
+
+bool IsCloudPaired()
+{
+   return (StringLen(InpUserId) > 0 && StringLen(InpAccountId) > 0 && StringLen(InpEaToken) > 0);
+}
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   if(!IsCloudPaired())
+   {
+      if(InpDirectSignalFlow)
+         Print("[SniperEntry MT5] No-Login Direct Signal Flow Mode active on ", _Symbol);
+      else
+         Print("[SniperEntry MT5] Configure InpUserId, InpAccountId, and InpEaToken from the app.");
+   }
    m_trade.SetExpertMagicNumber(InpMagicNumber);
    m_trade.SetDeviationInPoints(InpDeviationPoints);
-   g_cfgLots      = InpDefaultLots;
-   g_cfgSlPips    = InpDefaultSlPips;
-   g_cfgTpPips    = InpDefaultTpPips;
-   g_cfgRequireSl = InpRequireStopLoss;
+   g_cfgLots         = InpDefaultLots;
+   g_cfgMaxPositions = MathMax(1, InpDefaultMaxOpen);
+   g_cfgSlPips       = InpDefaultSlPips;
+   g_cfgTpPips       = InpDefaultTpPips;
+   g_cfgRequireSl    = InpRequireStopLoss;
+   if(!IsCloudPaired() && InpDirectSignalFlow)
+   {
+      g_cloudAutoEnabled  = InpAllowAutoTrade;
+      g_requestedMode     = (DetectMt5AccountType() == "DEMO") ? "DEMO" : (InpConfirmRealDirect ? "REAL" : "DEMO");
+      g_realModeConfirmed = InpConfirmRealDirect;
+   }
    g_peakEquity   = MathMax(m_acct.Equity(), m_acct.Balance());
    UpdateDailyEquityAnchor();
    EventSetTimer(1);
    SyncWithCloud();
+   EvaluateDirectSignalFlow();
    return(INIT_SUCCEEDED);
 }
 
@@ -97,6 +128,7 @@ void OnDeinit(const int reason)
 void OnTick()
 {
    ManageOpenPositions();
+   EvaluateDirectSignalFlow();
 }
 
 void OnTimer()
@@ -106,6 +138,7 @@ void OnTimer()
    if(TimeCurrent() - g_lastPollTime >= backoff)
    {
       SyncWithCloud();
+      EvaluateDirectSignalFlow();
    }
    RenderChartHud();
 }
@@ -182,6 +215,21 @@ string ResolveBrokerSymbol(string hint)
    {
       ArrayResize(aliases, 3);
       aliases[0] = "BTCUSD"; aliases[1] = "BTC/USD"; aliases[2] = "BTCUSDT";
+   }
+   else if(StringFind(upperHint, "GBPUSD") >= 0 || StringFind(upperHint, "GBP/USD") >= 0)
+   {
+      ArrayResize(aliases, 4);
+      aliases[0] = "GBPUSD"; aliases[1] = "GBP/USD"; aliases[2] = "GBPUSD."; aliases[3] = "GBPUSDM";
+   }
+   else if(StringFind(upperHint, "GBPJPY") >= 0 || StringFind(upperHint, "GBP/JPY") >= 0)
+   {
+      ArrayResize(aliases, 4);
+      aliases[0] = "GBPJPY"; aliases[1] = "GBP/JPY"; aliases[2] = "GBPJPY."; aliases[3] = "GBPJPYM";
+   }
+   else if(StringFind(upperHint, "EURUSD") >= 0 || StringFind(upperHint, "EUR/USD") >= 0)
+   {
+      ArrayResize(aliases, 4);
+      aliases[0] = "EURUSD"; aliases[1] = "EUR/USD"; aliases[2] = "EURUSD."; aliases[3] = "EURUSDM";
    }
    else
    {
@@ -495,12 +543,254 @@ void ExecuteCloudSignal(string sigId, string dir, string symbolHint, double sugg
    {
       MarkSignalExecuted(sigId);
       ulong dealOrOrder = (m_trade.ResultDeal() > 0) ? m_trade.ResultDeal() : m_trade.ResultOrder();
-      SendExecutionAck(sigId, IntegerToString((long)dealOrOrder), sym, dir, lots, m_trade.ResultPrice(), sl, tp, 0.0, "FILLED", "Executed on MT5");
+      if(IsCloudPaired())
+         SendExecutionAck(sigId, IntegerToString((long)dealOrOrder), sym, dir, lots, m_trade.ResultPrice(), sl, tp, 0.0, "FILLED", "Executed on MT5");
    }
    else
    {
       g_lastError = "CTrade ret=" + IntegerToString((int)m_trade.ResultRetcode()) + " " + m_trade.ResultRetcodeDescription();
-      SendExecutionAck(sigId, "0", sym, dir, lots, entry, sl, tp, 0.0, "REJECTED", g_lastError);
+      if(IsCloudPaired())
+         SendExecutionAck(sigId, "0", sym, dir, lots, entry, sl, tp, 0.0, "REJECTED", g_lastError);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Direct Signal Flow Engine (12-Indicator Consensus, No-Login OK)  |
+//+------------------------------------------------------------------+
+double CalcLastEma(const double &values[], int count, int period)
+{
+   if(period <= 0 || count < period) return 0.0;
+   double sum = 0.0;
+   for(int i = 0; i < period; i++) sum += values[i];
+   double ema = sum / period;
+   double mult = 2.0 / (period + 1.0);
+   for(int i = period; i < count; i++) ema = (values[i] - ema) * mult + ema;
+   return ema;
+}
+
+double CalcLastSma(const double &values[], int count, int period)
+{
+   if(period <= 0 || count < period) return 0.0;
+   double sum = 0.0;
+   for(int i = count - period; i < count; i++) sum += values[i];
+   return sum / period;
+}
+
+double CalcRsi14(const double &closes[], int count)
+{
+   int p = 14;
+   if(count <= p) return 50.0;
+   double gSum = 0.0, lSum = 0.0;
+   for(int i = 1; i <= p; i++)
+   {
+      double d = closes[i] - closes[i - 1];
+      if(d >= 0.0) gSum += d; else lSum += -d;
+   }
+   double avgG = gSum / p, avgL = lSum / p;
+   for(int i = p + 1; i < count; i++)
+   {
+      double d = closes[i] - closes[i - 1];
+      avgG = ((avgG * (p - 1)) + (d > 0.0 ? d : 0.0)) / p;
+      avgL = ((avgL * (p - 1)) + (d < 0.0 ? -d : 0.0)) / p;
+   }
+   if(avgL == 0.0) return 100.0;
+   return 100.0 - (100.0 / (1.0 + (avgG / avgL)));
+}
+
+string EvaluateSingleTimeframeMT5(ENUM_TIMEFRAMES tf, double &outScore)
+{
+   outScore = 0.0;
+   int want = 220;
+   double closes[], highs[], lows[];
+   ArraySetAsSeries(closes, false);
+   ArraySetAsSeries(highs, false);
+   ArraySetAsSeries(lows, false);
+
+   int count = CopyClose(_Symbol, tf, 0, want, closes);
+   if(count < 55) return "WARM";
+   if(CopyHigh(_Symbol, tf, 0, count, highs) < count || CopyLow(_Symbol, tf, 0, count, lows) < count)
+      return "WARM";
+
+   double lastClose = closes[count - 1];
+   if(lastClose <= 0.0) return "WARM";
+
+   int buyVotes = 0, sellVotes = 0, totalVotes = 0;
+   double deadband = 0.00015;
+
+   int emaPeriods[3] = {9, 20, 50};
+   for(int e = 0; e < 3; e++)
+   {
+      double ma = CalcLastEma(closes, count, emaPeriods[e]);
+      if(ma > 0.0)
+      {
+         double diff = (lastClose - ma) / ma;
+         if(diff > deadband) buyVotes++;
+         else if(diff < -deadband) sellVotes++;
+         totalVotes++;
+      }
+   }
+
+   int smaPeriods[4] = {10, 20, 50, 200};
+   for(int s = 0; s < 4; s++)
+   {
+      double ma = CalcLastSma(closes, count, smaPeriods[s]);
+      if(ma > 0.0)
+      {
+         double diff = (lastClose - ma) / ma;
+         if(diff > deadband) buyVotes++;
+         else if(diff < -deadband) sellVotes++;
+         totalVotes++;
+      }
+   }
+
+   double rsi = CalcRsi14(closes, count);
+   if(rsi <= 30.0 || rsi >= 54.0) buyVotes++;
+   else if(rsi >= 70.0 || rsi <= 46.0) sellVotes++;
+   totalVotes++;
+
+   // MACD (12, 26, 9) histogram
+   if(count >= 35)
+   {
+      double fastSum = 0.0, slowSum = 0.0;
+      for(int i = 0; i < 12; i++) fastSum += closes[i];
+      double fEma = fastSum / 12.0;
+      for(int i = 12; i < 26; i++) fEma = (closes[i] - fEma) * (2.0 / 13.0) + fEma;
+      for(int i = 0; i < 26; i++) slowSum += closes[i];
+      double sEma = slowSum / 26.0;
+
+      double macdLine[];
+      int mLen = count - 25;
+      ArrayResize(macdLine, mLen);
+      macdLine[0] = fEma - sEma;
+      for(int i = 26, k = 1; i < count; i++, k++)
+      {
+         fEma = (closes[i] - fEma) * (2.0 / 13.0) + fEma;
+         sEma = (closes[i] - sEma) * (2.0 / 27.0) + sEma;
+         macdLine[k] = fEma - sEma;
+      }
+      double sigLine = CalcLastEma(macdLine, mLen, 9);
+      double hist = macdLine[mLen - 1] - sigLine;
+      double mThresh = lastClose * 0.00005;
+      if(hist > mThresh) buyVotes++;
+      else if(hist < -mThresh) sellVotes++;
+      totalVotes++;
+   }
+
+   // Stochastic (14, 3)
+   if(count >= 16)
+   {
+      double kSum = 0.0;
+      for(int idx = count - 3; idx < count; idx++)
+      {
+         double hh = -1e12, ll = 1e12;
+         for(int j = idx - 13; j <= idx; j++)
+         {
+            if(highs[j] > hh) hh = highs[j];
+            if(lows[j] < ll) ll = lows[j];
+         }
+         double span = hh - ll;
+         kSum += (span <= 0.0) ? 50.0 : ((closes[idx] - ll) / span) * 100.0;
+      }
+      double stoch = kSum / 3.0;
+      if(stoch <= 20.0 || stoch >= 55.0) buyVotes++;
+      else if(stoch >= 80.0 || stoch <= 45.0) sellVotes++;
+      totalVotes++;
+   }
+
+   // ROC (12)
+   if(count > 12 && closes[count - 13] > 0.0)
+   {
+      double roc = ((lastClose - closes[count - 13]) / closes[count - 13]) * 100.0;
+      if(roc > 0.05) buyVotes++;
+      else if(roc < -0.05) sellVotes++;
+      totalVotes++;
+   }
+
+   // CCI (20)
+   if(count >= 20)
+   {
+      double tp[]; ArrayResize(tp, 20);
+      double tpSum = 0.0;
+      for(int i = 0; i < 20; i++)
+      {
+         int idx = count - 20 + i;
+         tp[i] = (highs[idx] + lows[idx] + closes[idx]) / 3.0;
+         tpSum += tp[i];
+      }
+      double tpSma = tpSum / 20.0;
+      double mdSum = 0.0;
+      for(int i = 0; i < 20; i++) mdSum += MathAbs(tp[i] - tpSma);
+      double md = mdSum / 20.0;
+      double cci = (md == 0.0) ? 0.0 : (tp[19] - tpSma) / (0.015 * md);
+      if(cci >= 25.0) buyVotes++;
+      else if(cci <= -25.0) sellVotes++;
+      totalVotes++;
+   }
+
+   if(totalVotes == 0) return "WARM";
+   outScore = (double)(buyVotes - sellVotes) / (double)totalVotes;
+   if(outScore >= 0.15) return "BUY";
+   if(outScore <= -0.15) return "SELL";
+   return "NEUTRAL";
+}
+
+void EvaluateDirectSignalFlow()
+{
+   double s1 = 0.0, s5 = 0.0, s15 = 0.0, s60 = 0.0;
+   g_tfM1Status  = EvaluateSingleTimeframeMT5(PERIOD_M1, s1);
+   g_tfM5Status  = EvaluateSingleTimeframeMT5(PERIOD_M5, s5);
+   g_tfM15Status = EvaluateSingleTimeframeMT5(PERIOD_M15, s15);
+   g_tfH1Status  = EvaluateSingleTimeframeMT5(PERIOD_H1, s60);
+
+   string dir = "";
+   if(InpRequireAllFourTf)
+   {
+      g_lastSignalScore = (s1 + s5 + s15 + s60) / 4.0;
+      if(g_tfM1Status == "BUY" && g_tfM5Status == "BUY" && g_tfM15Status == "BUY" && g_tfH1Status == "BUY")
+      {
+         g_lastSignalAction = "ALL_BUY";
+         dir = "BUY";
+      }
+      else if(g_tfM1Status == "SELL" && g_tfM5Status == "SELL" && g_tfM15Status == "SELL" && g_tfH1Status == "SELL")
+      {
+         g_lastSignalAction = "ALL_SELL";
+         dir = "SELL";
+      }
+      else
+      {
+         g_lastSignalAction = "WAIT_4TF";
+         return;
+      }
+   }
+   else
+   {
+      double sf = 0.0;
+      string single = EvaluateSingleTimeframeMT5(InpSignalTimeframe, sf);
+      g_lastSignalScore = sf;
+      if(single == "BUY" || single == "SELL")
+      {
+         g_lastSignalAction = single;
+         dir = single;
+      }
+      else
+      {
+         g_lastSignalAction = single;
+         return;
+      }
+   }
+
+   // Direct execution runs only when No-Login mode is active (not Cloud-paired)
+   if(IsCloudPaired() || !InpDirectSignalFlow) return;
+
+   ENUM_TIMEFRAMES anchorTf = InpRequireAllFourTf ? PERIOD_M5 : InpSignalTimeframe;
+   datetime times[];
+   ArraySetAsSeries(times, true);
+   if(CopyTime(_Symbol, anchorTf, 0, 1, times) < 1) return;
+
+   string sigId = StringFormat("FLOW_%s_4TF_%d_%s", _Symbol, (int)times[0], dir);
+   if(!IsSignalAlreadyExecuted(sigId))
+   {
+      ExecuteCloudSignal(sigId, dir, _Symbol, 0.0, 0.0);
    }
 }
 
@@ -510,7 +800,7 @@ void ExecuteCloudSignal(string sigId, string dir, string symbolHint, double sugg
 void SyncWithCloud()
 {
    g_lastPollTime = TimeCurrent();
-   if(!TerminalInfoInteger(TERMINAL_CONNECTED) || StringLen(InpUserId) == 0 || StringLen(InpAccountId) == 0 || StringLen(InpEaToken) == 0)
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED) || !IsCloudPaired())
    {
       g_consecutiveFailures++;
       return;
@@ -703,14 +993,18 @@ void ComputeClosedPerformance(double &dailyPnl, double &monthlyPnl)
 
 void RenderChartHud()
 {
-   string conn = (g_lastSuccessTime > 0 && TimeCurrent() - g_lastSuccessTime < 30) ? "CONNECTED" : "RECONNECTING";
+   string conn = !IsCloudPaired()
+      ? (InpDirectSignalFlow ? "DIRECT SIGNAL FLOW" : "AWAITING CLOUD ID")
+      : ((g_lastSuccessTime > 0 && TimeCurrent() - g_lastSuccessTime < 30) ? "CLOUD CONNECTED" : "RECONNECTING");
    string mode = DetectMt5AccountType();
    Comment(
       "=== Sniper Entry MT5 Bridge ===\n",
       "Status: ", conn, " | Account: ", mode, " (", m_acct.Company(), ")\n",
+      "4-TF Check: M1=", g_tfM1Status, " | M5=", g_tfM5Status, " | M15=", g_tfM15Status, " | H1=", g_tfH1Status, "\n",
+      "Decision: ", g_lastSignalAction, " (score ", DoubleToString(g_lastSignalScore, 2), ")\n",
       "Balance: ", DoubleToString(m_acct.Balance(), 2), " ", m_acct.Currency(),
       " | Equity: ", DoubleToString(m_acct.Equity(), 2), "\n",
-      "Cloud Auto: ", (g_cloudAutoEnabled && InpAllowAutoTrade) ? "ON" : "OFF",
+      "Auto Trade: ", (g_cloudAutoEnabled && InpAllowAutoTrade) ? "ON" : "OFF",
       " | Open EA Trades: ", CountEaOpenPositions(), "/", g_cfgMaxPositions, "\n",
       (StringLen(g_lastError) > 0 ? "Last Error: " + g_lastError : "SL + Trailing Protection: ACTIVE")
    );

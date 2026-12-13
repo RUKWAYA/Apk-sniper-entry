@@ -9,10 +9,13 @@ import com.example.domain.model.AccountMode
 import com.example.domain.model.CreatedAccountCredentials
 import com.example.domain.model.EaCommandRecord
 import com.example.domain.model.MarketAsset
+import com.example.domain.model.MultiTimeframeConsensus
 import com.example.domain.model.OpenPositionRecord
 import com.example.domain.model.ProtectionUpdateInput
+import com.example.domain.model.SignalAction
 import com.example.domain.model.TechnicalSummary
 import com.example.domain.model.Timeframe
+import com.example.domain.model.TradeDirection
 import com.example.domain.model.TradeExecutionRecord
 import com.example.domain.model.TradeSignalRecord
 import com.example.domain.model.TradingAccount
@@ -47,6 +50,7 @@ data class AutoTradeUiState(
     val statusIsError: Boolean = false,
     val newlyCreatedCredentials: CreatedAccountCredentials? = null,
     val pendingRealConfirmAccountId: String? = null,
+    val lastAutoSignalKey: String? = null,
     val nowMillis: Long = System.currentTimeMillis(),
 ) {
     val accounts: List<TradingAccount>
@@ -63,6 +67,7 @@ private data class LocalActionState(
     val statusIsError: Boolean = false,
     val newlyCreatedCredentials: CreatedAccountCredentials? = null,
     val pendingRealConfirmAccountId: String? = null,
+    val lastAutoSignalKey: String? = null,
     val nowMillis: Long = System.currentTimeMillis(),
 )
 
@@ -157,6 +162,7 @@ class AutoTradeViewModel(
             statusIsError = local.statusIsError,
             newlyCreatedCredentials = local.newlyCreatedCredentials,
             pendingRealConfirmAccountId = local.pendingRealConfirmAccountId,
+            lastAutoSignalKey = local.lastAutoSignalKey,
             nowMillis = local.nowMillis,
         )
     }.stateIn(
@@ -368,28 +374,95 @@ class AutoTradeViewModel(
         }
     }
 
+    private var lastAutoDispatchedKey: String? = null
+
+    fun evaluateAndDispatchSignalFlow(
+        asset: MarketAsset,
+        consensus: MultiTimeframeConsensus,
+        referencePrice: Double?,
+        atr14: Double?,
+        accounts: List<TradingAccount>,
+    ) {
+        val hasEligibleAccount = accounts.any { it.isSignalFlowEligible() }
+        if (!hasEligibleAccount) return
+
+        val aligned = consensus.alignedDirection ?: return
+        val direction = aligned.name
+        val ts = consensus.latestBarTimestampSec?.takeIf { it > 0L } ?: return
+        val px = referencePrice?.takeIf { it > 0.0 } ?: return
+
+        val deterministicKey = "SIG_${asset.name}_4TF_${ts}_$direction"
+        if (lastAutoDispatchedKey == deterministicKey) return
+        lastAutoDispatchedKey = deterministicKey
+
+        val consensusSummary = TechnicalSummary.unavailable().copy(
+            action = consensus.decisionAction,
+            score = consensus.averageScore,
+        )
+
+        viewModelScope.launch {
+            repository.publishSignalForAutoTrade(
+                asset = asset,
+                timeframe = Timeframe.M5,
+                summary = consensusSummary,
+                candleTimestampSec = ts,
+                referencePrice = px,
+                atr14 = atr14,
+                timeframeTagOverride = "4TF",
+                timeframeLabelOverride = "1m·5m·15m·1h",
+            )
+                .onSuccess { sigId ->
+                    localState.value = localState.value.copy(
+                        lastAutoSignalKey = sigId,
+                        statusBannerMessage = "4-TF confirmed $direction ${asset.pairLabel} (1m·5m·15m·1h) — auto-queued for EA.",
+                        statusIsError = false,
+                    )
+                }
+                .onFailure {
+                    if (lastAutoDispatchedKey == deterministicKey) {
+                        lastAutoDispatchedKey = null
+                    }
+                }
+        }
+    }
+
     fun publishLiveSignal(
         asset: MarketAsset,
-        timeframe: Timeframe,
-        summary: TechnicalSummary,
-        candleTimestampSec: Long,
+        consensus: MultiTimeframeConsensus,
         referencePrice: Double,
         atr14: Double?,
     ) {
+        val aligned = consensus.alignedDirection
+        val ts = consensus.latestBarTimestampSec
+        if (aligned == null || ts == null || ts <= 0L) {
+            localState.value = localState.value.copy(
+                statusBannerMessage = "Wait until 1m, 5m, 15m, and 1h all agree on BUY or SELL.",
+                statusIsError = true,
+            )
+            return
+        }
+        val consensusSummary = TechnicalSummary.unavailable().copy(
+            action = consensus.decisionAction,
+            score = consensus.averageScore,
+        )
         viewModelScope.launch {
             localState.value = localState.value.copy(isSubmitting = true)
             repository.publishSignalForAutoTrade(
                 asset = asset,
-                timeframe = timeframe,
-                summary = summary,
-                candleTimestampSec = candleTimestampSec,
+                timeframe = Timeframe.M5,
+                summary = consensusSummary,
+                candleTimestampSec = ts,
                 referencePrice = referencePrice,
                 atr14 = atr14,
+                timeframeTagOverride = "4TF",
+                timeframeLabelOverride = "1m·5m·15m·1h",
             )
                 .onSuccess { sigId ->
+                    lastAutoDispatchedKey = sigId
                     localState.value = localState.value.copy(
                         isSubmitting = false,
-                        statusBannerMessage = "Signal $sigId queued for MT4/MT5 EA execution.",
+                        lastAutoSignalKey = sigId,
+                        statusBannerMessage = "4-TF ${aligned.name} signal $sigId queued for MT4/MT5 EA execution.",
                         statusIsError = false,
                     )
                 }

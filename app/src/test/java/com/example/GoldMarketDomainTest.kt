@@ -237,4 +237,166 @@ class GoldMarketDomainTest {
         }
         assertEquals(6.0, TechnicalAnalyzer.computeAtr(candles, 14)!!, 0.001)
     }
+
+    @Test
+    fun tradingAccount_signalFlowEligibilityEnforcesSafetyGuards() {
+        val demoArmed = com.example.domain.model.TradingAccount(
+            id = "acc_1",
+            requestedMode = "DEMO",
+            realModeConfirmed = false,
+            autoTradingEnabled = true,
+            riskLimitHalted = false,
+            eaStatus = "AWAITING_EA",
+        )
+        assertEquals(true, demoArmed.isSignalFlowEligible())
+
+        val unconfirmedReal = demoArmed.copy(requestedMode = "REAL", realModeConfirmed = false)
+        assertEquals(false, unconfirmedReal.isSignalFlowEligible())
+
+        val confirmedReal = demoArmed.copy(requestedMode = "REAL", realModeConfirmed = true)
+        assertEquals(true, confirmedReal.isSignalFlowEligible())
+
+        val riskHalted = demoArmed.copy(riskLimitHalted = true)
+        assertEquals(false, riskHalted.isSignalFlowEligible())
+
+        val disconnected = demoArmed.copy(eaStatus = "DISCONNECTED")
+        assertEquals(false, disconnected.isSignalFlowEligible())
+    }
+
+    @Test
+    fun multiTimeframeConsensus_requiresAllFourTimeframesToAgree() {
+        val base = 1_796_000_000L
+        fun bullSeries(stepSec: Long) = (0 until 80).map { i ->
+            val open = 3500.0 + i * 2.5
+            GoldCandle(base + i * stepSec, open, open + 3.0, open - 1.0, open + 2.2, 100.0)
+        }
+        fun bearSeries(stepSec: Long) = (0 until 80).map { i ->
+            val open = 3900.0 - i * 2.5
+            GoldCandle(base + i * stepSec, open, open + 1.0, open - 3.0, open - 2.2, 100.0)
+        }
+
+        val allBuy = TechnicalAnalyzer.evaluateMultiTimeframeConsensus(
+            mapOf(
+                Timeframe.M1 to bullSeries(60L),
+                Timeframe.M5 to bullSeries(300L),
+                Timeframe.M15 to bullSeries(900L),
+                Timeframe.H1 to bullSeries(3600L),
+            )
+        )
+        assertEquals(true, allBuy.isAligned)
+        assertEquals(TradeDirection.BUY, allBuy.alignedDirection)
+
+        val allSell = TechnicalAnalyzer.evaluateMultiTimeframeConsensus(
+            mapOf(
+                Timeframe.M1 to bearSeries(60L),
+                Timeframe.M5 to bearSeries(300L),
+                Timeframe.M15 to bearSeries(900L),
+                Timeframe.H1 to bearSeries(3600L),
+            )
+        )
+        assertEquals(true, allSell.isAligned)
+        assertEquals(TradeDirection.SELL, allSell.alignedDirection)
+
+        // M1, M5, M15 say BUY, but H1 says SELL -> must NOT trade
+        val mismatchH1 = TechnicalAnalyzer.evaluateMultiTimeframeConsensus(
+            mapOf(
+                Timeframe.M1 to bullSeries(60L),
+                Timeframe.M5 to bullSeries(300L),
+                Timeframe.M15 to bullSeries(900L),
+                Timeframe.H1 to bearSeries(3600L),
+            )
+        )
+        assertEquals(false, mismatchH1.isAligned)
+        assertEquals(null, mismatchH1.alignedDirection)
+        assertEquals(SignalAction.NEUTRAL, mismatchH1.decisionAction)
+
+        // Missing H1 data -> must NOT trade
+        val missingH1 = TechnicalAnalyzer.evaluateMultiTimeframeConsensus(
+            mapOf(
+                Timeframe.M1 to bullSeries(60L),
+                Timeframe.M5 to bullSeries(300L),
+                Timeframe.M15 to bullSeries(900L),
+            )
+        )
+        assertEquals(false, missingH1.isAligned)
+        assertEquals(null, missingH1.alignedDirection)
+    }
+
+    @Test
+    fun forexPairs_formatPricesDeriveHistoryAndCalculateLots() {
+        assertEquals("1.27540", MarketFormatters.formatAssetPrice(1.2754, MarketAsset.GBPUSD))
+        assertEquals("193.450", MarketFormatters.formatAssetPrice(193.45, MarketAsset.GBPJPY))
+        assertEquals("1.08425", MarketFormatters.formatAssetPrice(1.08425, MarketAsset.EURUSD))
+        assertEquals("+0.00120", MarketFormatters.formatSignedAssetPrice(0.0012, MarketAsset.GBPUSD))
+        assertEquals("-0.250", MarketFormatters.formatSignedAssetPrice(-0.25, MarketAsset.GBPJPY))
+
+        assertEquals("GBPUSD=X_3mo_1h", Timeframe.H1.storageKeyFor(MarketAsset.GBPUSD))
+        assertEquals("GBPUSD=X_3mo_1h", Timeframe.H4.storageKeyFor(MarketAsset.GBPUSD))
+        assertEquals("GBPJPY=X_5y_1wk", Timeframe.W1.storageKeyFor(MarketAsset.GBPJPY))
+        assertEquals("EURUSD=X_2y_1d", Timeframe.D1.storageKeyFor(MarketAsset.EURUSD))
+
+        val day1 = MarketFormatters.parseIsoUtcMillis("2026-12-11T00:00:00Z")!! / 1_000L
+        val day2 = MarketFormatters.parseIsoUtcMillis("2026-12-12T00:00:00Z")!! / 1_000L
+        val fxSeries = CachedChartSeries(
+            asset = MarketAsset.EURUSD,
+            timeframe = Timeframe.D1,
+            candles = listOf(
+                GoldCandle(day1, open = 1.0800, high = 1.0860, low = 1.0780, close = 1.0840, volume = 0.0),
+                GoldCandle(day2, open = 1.0840, high = 1.0910, low = 1.0830, close = 1.0890, volume = 0.0),
+            ),
+            servedRange = "2y",
+            servedInterval = "1d",
+            dataState = DataState(DataFreshnessStatus.FRESH, "2026-12-12T05:00:00Z", "yahoo", 0),
+            note = null,
+            fetchedAtMillis = day2 * 1_000L,
+        )
+        val nowMillis = MarketFormatters.parseIsoUtcMillis("2026-12-12T05:00:00Z")!!
+        val fxHistory = PerformanceCalculator.historyFromDailyCandles(fxSeries, nowMillis)
+        assertNotNull(fxHistory)
+        assertEquals(1.0840, PerformanceCalculator.findPreviousClose(fxHistory, nowMillis, is24x7Utc = true)!!, 0.00001)
+        assertEquals(1.0910, fxHistory!!.dayRange!!.high, 0.00001)
+
+        // GBP/USD: $10,000 risking 1% ($100) with 20 pips (0.0020) SL -> 50,000 units = 0.50 lots
+        val gbpUsdRisk = RiskCalculator.calculate(
+            asset = MarketAsset.GBPUSD,
+            input = RiskInputState(
+                accountBalanceInput = "10000",
+                riskPercentInput = "1.0",
+                direction = TradeDirection.BUY,
+                entryPriceInput = "1.27500",
+                stopLossInput = "1.27300",
+                takeProfitInput = "1.27900",
+                leverage = 50,
+                useLiveEntryAutomatically = false,
+            ),
+            liveSpotPrice = 1.2750,
+        )
+        assertEquals(0.50, gbpUsdRisk.safeGoldLots!!, 0.0001)
+        assertEquals(50_000.0, gbpUsdRisk.safeUnits!!, 0.1)
+        assertEquals(100.0, gbpUsdRisk.actualMaxLossUsd!!, 0.01)
+        assertEquals(200.0, gbpUsdRisk.potentialProfitUsd!!, 0.01)
+        assertEquals(RiskWarning.NONE, gbpUsdRisk.warning)
+
+        // GBP/JPY: $10,000 risking 1% ($100) with 0.30 JPY SL and USD/JPY = 150.0 -> 0.50 lots ($0.002/unit)
+        val gbpJpyRisk = RiskCalculator.calculate(
+            asset = MarketAsset.GBPJPY,
+            input = RiskInputState(
+                accountBalanceInput = "10000",
+                riskPercentInput = "1.0",
+                direction = TradeDirection.BUY,
+                entryPriceInput = "193.500",
+                stopLossInput = "193.200",
+                takeProfitInput = "194.100",
+                leverage = 50,
+                useLiveEntryAutomatically = false,
+            ),
+            liveSpotPrice = 193.50,
+            usdJpyRate = 150.0,
+        )
+        assertEquals(0.50, gbpJpyRisk.safeGoldLots!!, 0.0001)
+        assertEquals(50_000.0, gbpJpyRisk.safeUnits!!, 0.1)
+        assertEquals(100.0, gbpJpyRisk.actualMaxLossUsd!!, 0.01)
+        assertEquals(200.0, gbpJpyRisk.potentialProfitUsd!!, 0.01)
+        assertEquals(RiskWarning.NONE, gbpJpyRisk.warning)
+    }
 }

@@ -40,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -103,6 +104,7 @@ fun AddBrokerAccountDialog(
     var showPassword by remember { mutableStateOf(false) }
     var requestedMode by remember { mutableStateOf(AccountMode.DEMO) }
     var realConfirmed by remember { mutableStateOf(false) }
+    var autoTradingOnLink by remember { mutableStateOf(true) }
     var showAdvancedOptions by remember { mutableStateOf(false) }
     var lotSizeInput by remember { mutableStateOf("0.01") }
     var maxPositionsInput by remember { mutableStateOf("2") }
@@ -303,11 +305,44 @@ fun AddBrokerAccountDialog(
                             modifier = Modifier.testTag("dialog_real_confirm_checkbox"),
                         )
                         Text(
-                            text = "I confirm LIVE REAL-MONEY execution on this broker account.",
+                            text = "I confirm LIVE REAL-MONEY auto-trading execution on this broker account.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onBearishContainer,
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.elevatedSurface)
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    ) {
+                        Text(
+                            text = "Auto-Trade on Signal Flow",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Executes BUY / SELL signals automatically once linked",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textMuted,
+                        )
+                    }
+                    Switch(
+                        checked = autoTradingOnLink,
+                        onCheckedChange = { autoTradingOnLink = it },
+                        modifier = Modifier.testTag("dialog_auto_trade_switch"),
+                    )
                 }
 
                 // Optional Password & Risk collapsible section
@@ -464,6 +499,7 @@ fun AddBrokerAccountDialog(
                                     brokerPassword = brokerPassword,
                                     requestedMode = requestedMode,
                                     realModeConfirmed = requestedMode == AccountMode.REAL && realConfirmed,
+                                    autoTradingEnabled = autoTradingOnLink,
                                     lotSize = lot,
                                     maxOpenPositions = maxOpen,
                                     stopLossMode = slMode,

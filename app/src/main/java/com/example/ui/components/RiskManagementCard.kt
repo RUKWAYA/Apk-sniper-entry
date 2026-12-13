@@ -83,9 +83,16 @@ fun RiskManagementCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMarketColors.current
-    val activeAccent = if (asset == MarketAsset.BTC) colors.btcAccent else colors.goldAccent
-    val activeContainer = if (asset == MarketAsset.BTC) colors.btcContainer else colors.goldContainer
-    val activeOnContainer = if (asset == MarketAsset.BTC) colors.onBtcContainer else colors.onGoldContainer
+    val (activeAccent, activeContainer, activeOnContainer) = when {
+        asset == MarketAsset.BTC ->
+            Triple(colors.btcAccent, colors.btcContainer, colors.onBtcContainer)
+        asset.isForex -> Triple(
+            colors.ema20,
+            colors.ema20.copy(alpha = 0.16f),
+            MaterialTheme.colorScheme.onSurface,
+        )
+        else -> Triple(colors.goldAccent, colors.goldContainer, colors.onGoldContainer)
+    }
 
     val riskPct = result.riskPercent
     val (badgeText, badgeColor, badgeBg) = when {
@@ -347,7 +354,7 @@ fun RiskManagementCard(
 
         // Entry / Stop Loss / Take Profit Fields
         val displayEntry = if (input.useLiveEntryAutomatically && liveSpotPrice != null) {
-            String.format(Locale.US, "%.2f", liveSpotPrice)
+            String.format(Locale.US, "%.${asset.priceDecimals}f", liveSpotPrice)
         } else {
             input.entryPriceInput
         }
@@ -431,7 +438,7 @@ fun RiskManagementCard(
                 if (atr14 != null && atr14 > 0.0) {
                     val atrDist = atr14 * 1.5
                     RiskPresetChip(
-                        label = "SL 1.5×ATR (${MarketFormatters.formatPrice(atrDist)})",
+                        label = "SL 1.5×ATR (${MarketFormatters.formatPrice(atrDist, asset.priceDecimals)})",
                         selected = false,
                         accent = activeAccent,
                         container = activeContainer,
@@ -456,6 +463,14 @@ fun RiskManagementCard(
                             "SL 3%" to ref * 0.03,
                         )
                     }
+                    MarketAsset.GBPUSD,
+                    MarketAsset.GBPJPY,
+                    MarketAsset.EURUSD -> listOf(
+                        "SL 10p" to 10.0 * asset.pipSize,
+                        "SL 20p" to 20.0 * asset.pipSize,
+                        "SL 30p" to 30.0 * asset.pipSize,
+                        "SL 50p" to 50.0 * asset.pipSize,
+                    )
                 }
                 slOffsets.forEachIndexed { idx, (label, dist) ->
                     RiskPresetChip(
@@ -575,24 +590,26 @@ fun RiskManagementCard(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = stringResource(
-                                if (asset == MarketAsset.XAU) R.string.label_recommended_lot else R.string.label_recommended_btc
+                                if (asset == MarketAsset.XAU || asset.isForex) R.string.label_recommended_lot else R.string.label_recommended_btc
                             ),
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.textMuted,
                         )
-                        val primarySizeText = if (asset == MarketAsset.XAU) {
-                            String.format(
+                        val primarySizeText = when {
+                            asset == MarketAsset.XAU -> String.format(
                                 Locale.US,
                                 "%.2f lots (%.1f oz)",
                                 result.safeGoldLots ?: 0.0,
                                 result.safeUnits,
                             )
-                        } else {
-                            if (result.safeUnits < 0.001) {
-                                String.format(Locale.US, "%.6f BTC", result.safeUnits)
-                            } else {
-                                String.format(Locale.US, "%.4f BTC", result.safeUnits)
-                            }
+                            asset.isForex -> String.format(
+                                Locale.US,
+                                "%.2f lots (%,.0f units)",
+                                result.safeGoldLots ?: 0.0,
+                                result.safeUnits,
+                            )
+                            result.safeUnits < 0.001 -> String.format(Locale.US, "%.6f BTC", result.safeUnits)
+                            else -> String.format(Locale.US, "%.4f BTC", result.safeUnits)
                         }
                         Text(
                             text = primarySizeText,
@@ -645,7 +662,7 @@ fun RiskManagementCard(
                 ) {
                     OutputMetricCell(
                         label = stringResource(R.string.label_sl_distance),
-                        value = "${MarketFormatters.formatUsd(result.slDistance)} (${MarketFormatters.formatPercentPlain(result.slDistancePercent)})",
+                        value = "${MarketFormatters.formatPrice(result.slDistance, asset.priceDecimals)} (${MarketFormatters.formatPercentPlain(result.slDistancePercent)})",
                         valueColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )

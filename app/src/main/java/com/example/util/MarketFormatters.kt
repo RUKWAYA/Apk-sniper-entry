@@ -9,9 +9,27 @@ import kotlin.math.abs
 
 object MarketFormatters {
 
-    fun formatPrice(value: Double?): String =
+    fun formatPrice(value: Double?, decimals: Int = 2): String =
         if (value == null || !value.isFinite()) "—"
-        else String.format(Locale.US, "%,.2f", value)
+        else String.format(Locale.US, "%,.${decimals}f", value)
+
+    fun formatAssetPrice(value: Double?, asset: com.example.domain.model.MarketAsset): String =
+        if (value == null || !value.isFinite()) "—"
+        else when (asset) {
+            com.example.domain.model.MarketAsset.XAU,
+            com.example.domain.model.MarketAsset.BTC -> formatUsd(value)
+            com.example.domain.model.MarketAsset.GBPUSD,
+            com.example.domain.model.MarketAsset.EURUSD -> String.format(Locale.US, "%.5f", value)
+            com.example.domain.model.MarketAsset.GBPJPY -> String.format(Locale.US, "%.3f", value)
+        }
+
+    fun formatSignedAssetPrice(value: Double?, asset: com.example.domain.model.MarketAsset): String =
+        if (value == null || !value.isFinite()) "—"
+        else {
+            val d = asset.priceDecimals
+            if (value >= 0.0) String.format(Locale.US, "+%,.${d}f", value)
+            else String.format(Locale.US, "-%,.${d}f", abs(value))
+        }
 
     fun formatUsd(value: Double?): String =
         if (value == null || !value.isFinite()) "—"

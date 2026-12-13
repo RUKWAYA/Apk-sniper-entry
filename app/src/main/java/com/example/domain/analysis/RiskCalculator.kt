@@ -14,6 +14,8 @@ object RiskCalculator {
 
     private const val GOLD_OZ_PER_LOT = 100.0
     private const val MIN_GOLD_LOT = 0.01
+    private const val FX_UNITS_PER_LOT = 100_000.0
+    private const val MIN_FX_LOT = 0.01
     private val SURVIVAL_STREAKS = listOf(1, 3, 5, 10)
 
     fun parsePositiveDouble(raw: String): Double? {
@@ -26,6 +28,7 @@ object RiskCalculator {
         asset: MarketAsset,
         input: RiskInputState,
         liveSpotPrice: Double?,
+        usdJpyRate: Double? = null,
     ): RiskCalculationResult {
         val accountBalance = parsePositiveDouble(input.accountBalanceInput) ?: 0.0
         val riskPercent = (parsePositiveDouble(input.riskPercentInput) ?: 0.0).coerceAtMost(100.0)
@@ -213,6 +216,67 @@ object RiskCalculator {
                     notionalValueUsd = notional,
                     requiredMarginUsd = requiredMargin,
                     minLotLossUsd = null,
+                    warning = warning,
+                    survivalSteps = survivalSteps,
+                )
+            }
+
+            MarketAsset.GBPUSD,
+            MarketAsset.EURUSD,
+            MarketAsset.GBPJPY -> {
+                // USD value of 1 quote-currency price unit per 1 base currency unit
+                val quoteToUsd = if (asset == MarketAsset.GBPJPY) {
+                    val validUsdJpy = usdJpyRate?.takeIf { it.isFinite() && it > 0.0 }
+                        ?: (entryPrice / 1.27).takeIf { it > 0.0 }
+                        ?: 150.0
+                    1.0 / validUsdJpy
+                } else {
+                    1.0
+                }
+                val slValueUsdPerUnit = slDistance * quoteToUsd
+                val exactFxUnits = riskBudgetUsd / slValueUsdPerUnit
+                val exactLots = exactFxUnits / FX_UNITS_PER_LOT
+                val safeLots = floor(exactLots * 100.0 + 1e-9) / 100.0
+                val minLotUnits = MIN_FX_LOT * FX_UNITS_PER_LOT // 0.01 lot = 1,000 units
+                val minLotLossUsd = slValueUsdPerUnit * minLotUnits
+                val belowMinLot = safeLots < MIN_FX_LOT
+                val effectiveLots = if (belowMinLot) MIN_FX_LOT else safeLots
+                val effectiveUnits = effectiveLots * FX_UNITS_PER_LOT
+                val actualLoss = effectiveUnits * slValueUsdPerUnit
+                val actualLossPct = (actualLoss / accountBalance) * 100.0
+                val notional = effectiveUnits * entryPrice * quoteToUsd
+                val requiredMargin = notional / leverage
+                val tpDistance = takeProfitPrice?.let { abs(it - entryPrice) }
+                val potentialProfit = tpDistance?.let { effectiveUnits * it * quoteToUsd }
+                val rr = tpDistance?.let { it / slDistance }
+
+                val warning = when {
+                    belowMinLot -> RiskWarning.BELOW_MIN_GOLD_LOT
+                    requiredMargin > accountBalance -> RiskWarning.INSUFFICIENT_MARGIN
+                    else -> RiskWarning.NONE
+                }
+
+                RiskCalculationResult(
+                    asset = asset,
+                    accountBalance = accountBalance,
+                    riskPercent = riskPercent,
+                    riskBudgetUsd = riskBudgetUsd,
+                    entryPrice = entryPrice,
+                    stopLossPrice = stopLossPrice,
+                    takeProfitPrice = takeProfitPrice,
+                    slDistance = slDistance,
+                    slDistancePercent = slDistancePercent,
+                    recommendedUnits = exactFxUnits,
+                    safeUnits = effectiveUnits,
+                    safeGoldLots = effectiveLots,
+                    exactGoldLots = exactLots,
+                    actualMaxLossUsd = actualLoss,
+                    actualLossPercent = actualLossPct,
+                    potentialProfitUsd = potentialProfit,
+                    rewardRiskRatio = rr,
+                    notionalValueUsd = notional,
+                    requiredMarginUsd = requiredMargin,
+                    minLotLossUsd = minLotLossUsd,
                     warning = warning,
                     survivalSteps = survivalSteps,
                 )

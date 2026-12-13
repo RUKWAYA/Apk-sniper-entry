@@ -8,6 +8,7 @@ import com.example.data.local.SpotQuoteEntity
 import com.example.data.local.TimeframeMetaEntity
 import com.example.data.remote.RangeBoundsDto
 import com.example.data.remote.XausApiService
+import com.example.data.remote.YahooForexApiService
 import com.example.domain.analysis.CandleResampler
 import com.example.domain.analysis.CandleResampler.isValidOhlc
 import com.example.domain.model.CachedChartSeries
@@ -50,6 +51,7 @@ sealed interface FetchOutcome {
 class GoldMarketRepository(
     private val api: XausApiService,
     private val dao: GoldCacheDao,
+    private val yahooForexApi: YahooForexApiService = YahooForexApiService.create(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val clock: () -> Long = { System.currentTimeMillis() },
@@ -139,24 +141,92 @@ class GoldMarketRepository(
                 val now = clock()
                 val cached = dao.getSpotQuote()
                 val minAge = if (force) MIN_FORCE_SPOT_GAP_MS else SPOT_TTL_MS
-                if (cached != null && now - cached.fetchedAtMillis < minAge) {
+                val hasCachedFx = cached?.gbpUsd != null && cached.gbpJpy != null && cached.eurUsd != null
+                if (cached != null && cached.priceUsdOz > 0.0 && hasCachedFx && now - cached.fetchedAtMillis < minAge) {
                     return@withContext FetchOutcome.CacheFresh
                 }
-                if (now < _rateLimitedUntilMillis.value) {
-                    return@withContext FetchOutcome.RateLimited(_rateLimitedUntilMillis.value)
-                }
 
-                try {
-                    val response = api.getSpot(compact = 1)
+                val isRateLimited = now < _rateLimitedUntilMillis.value
+
+                coroutineScope {
+                    val xausDeferred = if (!isRateLimited) {
+                        async { runCatching { api.getSpot(compact = 1) }.getOrNull() }
+                    } else {
+                        null
+                    }
+                    val gbpUsdDeferred = async { fetchYahooSpotPrice(MarketAsset.GBPUSD) }
+                    val gbpJpyDeferred = async { fetchYahooSpotPrice(MarketAsset.GBPJPY) }
+                    val eurUsdDeferred = async { fetchYahooSpotPrice(MarketAsset.EURUSD) }
+
+                    val response = xausDeferred?.await()
+                    val freshGbpUsd = gbpUsdDeferred.await() ?: cached?.gbpUsd
+                    val freshGbpJpy = gbpJpyDeferred.await() ?: cached?.gbpJpy
+                    val freshEurUsd = eurUsdDeferred.await() ?: cached?.eurUsd
+
+                    suspend fun persistFxFallback() {
+                        if (freshGbpUsd == null && freshGbpJpy == null && freshEurUsd == null) return
+                        if (cached != null) {
+                            if (freshGbpUsd != cached.gbpUsd || freshGbpJpy != cached.gbpJpy || freshEurUsd != cached.eurUsd) {
+                                dao.upsertSpotQuote(
+                                    cached.copy(
+                                        gbpUsd = freshGbpUsd,
+                                        gbpJpy = freshGbpJpy,
+                                        eurUsd = freshEurUsd,
+                                    )
+                                )
+                            }
+                        } else {
+                            dao.upsertSpotQuote(
+                                SpotQuoteEntity(
+                                    id = 0,
+                                    priceUsdOz = 0.0,
+                                    perGramUsd = null,
+                                    perKgUsd = null,
+                                    silverUsdOz = null,
+                                    goldSilverRatio = null,
+                                    xautUsd = null,
+                                    paxgUsd = null,
+                                    btcUsd = null,
+                                    btcGoldOz = null,
+                                    btcGoldKg = null,
+                                    btcMarketCapUsd = null,
+                                    goldMarketCapUsd = null,
+                                    btcVsGoldMcapPct = null,
+                                    bitcoinGoldParityUsd = null,
+                                    gbpUsd = freshGbpUsd,
+                                    gbpJpy = freshGbpJpy,
+                                    eurUsd = freshEurUsd,
+                                    updatedAtIso = null,
+                                    priceAsOfIso = null,
+                                    status = "fresh",
+                                    asOfIso = null,
+                                    source = "yahoo_fx",
+                                    ageSeconds = 0L,
+                                    fetchedAtMillis = clock(),
+                                )
+                            )
+                        }
+                    }
+
+                    if (isRateLimited) {
+                        persistFxFallback()
+                        return@coroutineScope FetchOutcome.RateLimited(_rateLimitedUntilMillis.value)
+                    }
+
+                    if (response == null) {
+                        persistFxFallback()
+                        return@coroutineScope FetchOutcome.NetworkError
+                    }
+
                     when {
                         response.code() == 429 -> triggerRateLimit(now)
                         response.code() == 503 -> FetchOutcome.UpstreamUnavailable
                         response.isSuccessful -> {
-                            val body = response.body() ?: return@withContext FetchOutcome.UpstreamUnavailable
+                            val body = response.body() ?: return@coroutineScope FetchOutcome.UpstreamUnavailable
                             val price = body.spotUsdOz ?: body.xau?.price
                             val status = DataFreshnessStatus.fromApi(body.dataState?.status)
                             if (status == DataFreshnessStatus.UNAVAILABLE || price == null || !price.isFinite() || price <= 0.0) {
-                                return@withContext FetchOutcome.UpstreamUnavailable
+                                return@coroutineScope FetchOutcome.UpstreamUnavailable
                             }
                             dao.upsertSpotQuote(
                                 SpotQuoteEntity(
@@ -175,6 +245,9 @@ class GoldMarketRepository(
                                     goldMarketCapUsd = body.goldMarketCapUsd?.takeIf { it.isFinite() && it > 0.0 },
                                     btcVsGoldMcapPct = body.btcVsGoldMcapPct?.takeIf { it.isFinite() && it >= 0.0 },
                                     bitcoinGoldParityUsd = body.bitcoinGoldParityUsd?.takeIf { it.isFinite() && it > 0.0 },
+                                    gbpUsd = freshGbpUsd,
+                                    gbpJpy = freshGbpJpy,
+                                    eurUsd = freshEurUsd,
                                     updatedAtIso = body.updatedAt,
                                     priceAsOfIso = body.priceAsOf,
                                     status = body.dataState?.status ?: if (body.stale == true) "stale" else "fresh",
@@ -188,10 +261,6 @@ class GoldMarketRepository(
                         }
                         else -> FetchOutcome.NetworkError
                     }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    FetchOutcome.NetworkError
                 }
             }
         }
@@ -289,6 +358,9 @@ class GoldMarketRepository(
                 if (cachedMeta != null && cachedCount > 0 && now - cachedMeta.fetchedAtMillis < ttl) {
                     return@withContext FetchOutcome.CacheFresh
                 }
+                if (asset.isForex) {
+                    return@withContext refreshForexChart(asset, timeframe, key)
+                }
                 val blockedUntil = reserveHeavySlot(now)
                 if (blockedUntil != null) {
                     return@withContext FetchOutcome.RateLimited(blockedUntil)
@@ -361,6 +433,123 @@ class GoldMarketRepository(
         }
     }
 
+    private suspend fun fetchYahooSpotPrice(asset: MarketAsset): Double? = try {
+        val response = yahooForexApi.getForexChart(
+            symbol = asset.apiSymbol,
+            range = "1d",
+            interval = "15m",
+        )
+        if (!response.isSuccessful) {
+            null
+        } else {
+            val result = response.body()?.chart?.result?.firstOrNull()
+            val metaPrice = result?.meta?.regularMarketPrice?.takeIf { it.isFinite() && it > 0.0 }
+            metaPrice ?: result?.indicators?.quote?.firstOrNull()?.close
+                ?.lastOrNull { it != null && it.isFinite() && it > 0.0 }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun refreshForexChart(
+        asset: MarketAsset,
+        timeframe: Timeframe,
+        storageKey: String,
+    ): FetchOutcome = try {
+        val response = yahooForexApi.getForexChart(
+            symbol = asset.apiSymbol,
+            range = timeframe.apiRange,
+            interval = timeframe.apiInterval,
+        )
+        when {
+            response.code() == 429 -> FetchOutcome.UpstreamUnavailable
+            response.code() == 503 -> FetchOutcome.UpstreamUnavailable
+            response.isSuccessful -> {
+                val result = response.body()?.chart?.result?.firstOrNull()
+                    ?: return FetchOutcome.UpstreamUnavailable
+                val timestamps = result.timestamp.orEmpty()
+                val quote = result.indicators?.quote?.firstOrNull()
+                    ?: return FetchOutcome.UpstreamUnavailable
+                val opens = quote.open.orEmpty()
+                val highs = quote.high.orEmpty()
+                val lows = quote.low.orEmpty()
+                val closes = quote.close.orEmpty()
+                val volumes = quote.volume.orEmpty()
+
+                val validCandles = ArrayList<CandleEntity>(timestamps.size)
+                for (i in timestamps.indices) {
+                    val t = timestamps[i]
+                    val c = closes.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: continue
+                    val o = opens.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: c
+                    val rawH = highs.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: max(o, c)
+                    val rawL = lows.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: min(o, c)
+                    val normalizedHigh = max(max(o, c), max(rawH, rawL))
+                    val normalizedLow = min(min(o, c), min(rawH, rawL))
+                    val v = (volumes.getOrNull(i) ?: 0.0).let { if (it.isFinite() && it >= 0.0) it else 0.0 }
+                    val domain = GoldCandle(t, o, normalizedHigh, normalizedLow, c, v)
+                    if (!domain.isValidOhlc()) continue
+                    validCandles.add(
+                        CandleEntity(
+                            storageKey = storageKey,
+                            timestampSec = domain.timestampSec,
+                            open = domain.open,
+                            high = domain.high,
+                            low = domain.low,
+                            close = domain.close,
+                            volume = domain.volume,
+                        )
+                    )
+                }
+
+                val deduped = validCandles
+                    .associateBy { it.timestampSec }
+                    .values
+                    .sortedBy { it.timestampSec }
+
+                if (deduped.isEmpty()) {
+                    return FetchOutcome.UpstreamUnavailable
+                }
+
+                val meta = TimeframeMetaEntity(
+                    storageKey = storageKey,
+                    servedRange = timeframe.apiRange,
+                    servedInterval = timeframe.apiInterval,
+                    status = "fresh",
+                    asOfIso = null,
+                    source = "yahoo_fx",
+                    ageSeconds = 0L,
+                    note = null,
+                    fetchedAtMillis = clock(),
+                )
+                dao.replaceSeries(storageKey, deduped, meta)
+
+                val latestSpot = result.meta?.regularMarketPrice?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: deduped.lastOrNull()?.close
+                if (latestSpot != null && latestSpot > 0.0) {
+                    dao.getSpotQuote()?.let { existing ->
+                        val updated = when (asset) {
+                            MarketAsset.GBPUSD -> existing.copy(gbpUsd = latestSpot)
+                            MarketAsset.GBPJPY -> existing.copy(gbpJpy = latestSpot)
+                            MarketAsset.EURUSD -> existing.copy(eurUsd = latestSpot)
+                            else -> existing
+                        }
+                        if (updated != existing) {
+                            dao.upsertSpotQuote(updated)
+                        }
+                    }
+                }
+                FetchOutcome.Updated
+            }
+            else -> FetchOutcome.NetworkError
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        FetchOutcome.NetworkError
+    }
+
     private suspend fun deduplicated(
         key: String,
         block: suspend () -> FetchOutcome,
@@ -426,6 +615,9 @@ class GoldMarketRepository(
         goldMarketCapUsd = goldMarketCapUsd,
         btcVsGoldMcapPct = btcVsGoldMcapPct,
         bitcoinGoldParityUsd = bitcoinGoldParityUsd,
+        gbpUsd = gbpUsd,
+        gbpJpy = gbpJpy,
+        eurUsd = eurUsd,
         updatedAtIso = updatedAtIso,
         priceAsOfIso = priceAsOfIso,
         dataState = DataState(

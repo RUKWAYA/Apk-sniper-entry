@@ -3,8 +3,12 @@ package com.example.domain.analysis
 import com.example.domain.model.GoldCandle
 import com.example.domain.model.IndicatorCategory
 import com.example.domain.model.IndicatorVote
+import com.example.domain.model.MultiTimeframeConsensus
 import com.example.domain.model.SignalAction
 import com.example.domain.model.TechnicalSummary
+import com.example.domain.model.Timeframe
+import com.example.domain.model.TimeframeSignalCheck
+import com.example.domain.model.TradeDirection
 import java.util.Locale
 import kotlin.math.abs
 
@@ -88,7 +92,11 @@ object TechnicalAnalyzer {
                 IndicatorVote(
                     name = "MACD (12,26)",
                     category = IndicatorCategory.OSCILLATOR,
-                    formattedValue = String.format(Locale.US, "%+.2f", macd.macd),
+                    formattedValue = when {
+                        lastClose < 10.0 -> String.format(Locale.US, "%+.5f", macd.macd)
+                        lastClose < 250.0 -> String.format(Locale.US, "%+.3f", macd.macd)
+                        else -> String.format(Locale.US, "%+.2f", macd.macd)
+                    },
                     action = action,
                 )
             )
@@ -186,6 +194,57 @@ object TechnicalAnalyzer {
             oscSellCount = oscSell,
             indicators = votes,
             evaluatedCandleCount = candles.size,
+        )
+    }
+
+    fun evaluateMultiTimeframeConsensus(
+        candlesByTimeframe: Map<Timeframe, List<GoldCandle>>,
+    ): MultiTimeframeConsensus {
+        val checks = MultiTimeframeConsensus.REQUIRED_TIMEFRAMES.map { tf ->
+            val candles = candlesByTimeframe[tf].orEmpty()
+            val summary = analyze(candles)
+            TimeframeSignalCheck(
+                timeframe = tf,
+                action = summary.action,
+                score = summary.score,
+                candleTimestampSec = candles.lastOrNull()?.timestampSec,
+            )
+        }
+
+        val allBuy = checks.all { it.direction == TradeDirection.BUY }
+        val allSell = checks.all { it.direction == TradeDirection.SELL }
+        val alignedDirection = when {
+            allBuy -> TradeDirection.BUY
+            allSell -> TradeDirection.SELL
+            else -> null
+        }
+
+        val decisionAction = when {
+            allBuy -> if (checks.all { it.action == SignalAction.STRONG_BUY }) {
+                SignalAction.STRONG_BUY
+            } else {
+                SignalAction.BUY
+            }
+            allSell -> if (checks.all { it.action == SignalAction.STRONG_SELL }) {
+                SignalAction.STRONG_SELL
+            } else {
+                SignalAction.SELL
+            }
+            checks.all { it.action == SignalAction.UNAVAILABLE } -> SignalAction.UNAVAILABLE
+            else -> SignalAction.NEUTRAL
+        }
+
+        val validScores = checks.filter { it.action != SignalAction.UNAVAILABLE }.map { it.score }
+        val avgScore = if (validScores.isEmpty()) 0f else validScores.average().toFloat().coerceIn(-1f, 1f)
+        val m5Ts = checks.firstOrNull { it.timeframe == Timeframe.M5 }?.candleTimestampSec
+        val m1Ts = checks.firstOrNull { it.timeframe == Timeframe.M1 }?.candleTimestampSec
+
+        return MultiTimeframeConsensus(
+            checks = checks,
+            alignedDirection = alignedDirection,
+            decisionAction = decisionAction,
+            averageScore = avgScore,
+            latestBarTimestampSec = m5Ts ?: m1Ts,
         )
     }
 
@@ -350,6 +409,9 @@ object TechnicalAnalyzer {
         }
     }
 
-    private fun formatNumber(value: Double): String =
-        String.format(Locale.US, "%,.2f", value)
+    private fun formatNumber(value: Double): String = when {
+        abs(value) < 10.0 -> String.format(Locale.US, "%.5f", value)
+        abs(value) < 250.0 -> String.format(Locale.US, "%.3f", value)
+        else -> String.format(Locale.US, "%,.2f", value)
+    }
 }

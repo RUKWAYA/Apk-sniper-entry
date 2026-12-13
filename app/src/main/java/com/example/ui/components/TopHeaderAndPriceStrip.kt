@@ -254,14 +254,21 @@ fun AssetSwitcherBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         MarketAsset.entries.forEach { asset ->
             val selected = asset == selectedAsset
-            val accent = if (asset == MarketAsset.BTC) colors.btcAccent else colors.goldAccent
-            val container = if (asset == MarketAsset.BTC) colors.btcContainer else colors.goldContainer
-            val onContainer = if (asset == MarketAsset.BTC) colors.onBtcContainer else colors.onGoldContainer
+            val (accent, container, onContainer) = when {
+                asset == MarketAsset.BTC -> Triple(colors.btcAccent, colors.btcContainer, colors.onBtcContainer)
+                asset.isForex -> Triple(
+                    colors.ema20,
+                    colors.ema20.copy(alpha = 0.16f),
+                    MaterialTheme.colorScheme.onSurface,
+                )
+                else -> Triple(colors.goldAccent, colors.goldContainer, colors.onGoldContainer)
+            }
             val bgColor by animateColorAsState(
                 targetValue = if (selected) container else colors.cardSurface,
                 animationSpec = tween(180),
@@ -272,16 +279,10 @@ fun AssetSwitcherBar(
                 animationSpec = tween(180),
                 label = "asset_border_${asset.name}",
             )
-            val pairTitle = if (asset == MarketAsset.BTC) {
-                stringResource(R.string.instrument_btc_pair)
-            } else {
-                stringResource(R.string.instrument_pair)
-            }
             val livePrice = spotQuote?.priceFor(asset)
 
             Row(
                 modifier = Modifier
-                    .weight(1f)
                     .testTag("asset_tab_${asset.name.lowercase()}")
                     .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(14.dp))
@@ -294,29 +295,24 @@ fun AssetSwitcherBar(
                     .clickable { onSelectAsset(asset) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) accent else accent.copy(alpha = 0.45f)),
-                    )
-                    Text(
-                        text = pairTitle,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        ),
-                        color = if (selected) onContainer else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) accent else accent.copy(alpha = 0.45f)),
+                )
                 Text(
-                    text = livePrice?.let { MarketFormatters.formatUsd(it) }
+                    text = asset.pairLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    ),
+                    color = if (selected) onContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                Text(
+                    text = livePrice?.let { MarketFormatters.formatAssetPrice(it, asset) }
                         ?: stringResource(R.string.label_not_available),
                     style = MarketTextStyles.monoSmall.copy(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
@@ -339,10 +335,16 @@ fun HeroPriceStrip(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMarketColors.current
-    val isBtc = state.selectedAsset == MarketAsset.BTC
-    val assetAccent = if (isBtc) colors.btcAccent else colors.goldAccent
-    val assetContainer = if (isBtc) colors.btcContainer else colors.goldContainer
-    val assetOnContainer = if (isBtc) colors.onBtcContainer else colors.onGoldContainer
+    val (assetAccent, assetContainer, assetOnContainer) = when {
+        state.selectedAsset == MarketAsset.BTC ->
+            Triple(colors.btcAccent, colors.btcContainer, colors.onBtcContainer)
+        state.selectedAsset.isForex -> Triple(
+            colors.ema20,
+            colors.ema20.copy(alpha = 0.16f),
+            MaterialTheme.colorScheme.onSurface,
+        )
+        else -> Triple(colors.goldAccent, colors.goldContainer, colors.onGoldContainer)
+    }
     val activePrice = state.activeSpotPrice
     val dayMetric = state.performanceMetrics.firstOrNull { it.period == PerformancePeriod.DAY }
     val changeAbs = dayMetric?.changeAbsolute
@@ -399,17 +401,13 @@ fun HeroPriceStrip(
                             .padding(horizontal = 7.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = stringResource(
-                                if (isBtc) R.string.instrument_btc_pair else R.string.instrument_pair
-                            ),
+                            text = state.selectedAsset.pairLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = assetOnContainer,
                         )
                     }
                     Text(
-                        text = stringResource(
-                            if (isBtc) R.string.instrument_btc_name else R.string.instrument_name
-                        ),
+                        text = state.selectedAsset.displayName,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -440,7 +438,7 @@ fun HeroPriceStrip(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = MarketFormatters.formatUsd(activePrice),
+                            text = MarketFormatters.formatAssetPrice(activePrice, state.selectedAsset),
                             style = if (isCompact) MarketTextStyles.monoHeroCompact else MarketTextStyles.monoHero,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
@@ -472,7 +470,7 @@ fun HeroPriceStrip(
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Text(
-                                    text = "${MarketFormatters.formatSignedPrice(changeAbs)} (${MarketFormatters.formatSignedPercent(changePct)})",
+                                    text = "${MarketFormatters.formatSignedAssetPrice(changeAbs, state.selectedAsset)} (${MarketFormatters.formatSignedPercent(changePct)})",
                                     style = MarketTextStyles.monoLarge.copy(fontWeight = FontWeight.Bold),
                                     color = onTintBg,
                                 )
@@ -502,7 +500,7 @@ fun HeroPriceStrip(
                                 tint = colors.textMuted,
                                 modifier = Modifier.size(13.dp),
                             )
-                            val unitLabel = stringResource(if (isBtc) R.string.unit_btc else R.string.unit_troy_oz)
+                            val unitLabel = state.selectedAsset.quoteUnit
                             Text(
                                 text = buildString {
                                     append(unitLabel)
@@ -582,10 +580,16 @@ fun TimeframeSelectorBar(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
 ) {
     val colors = LocalMarketColors.current
-    val isBtc = selectedAsset == MarketAsset.BTC
-    val activeBg = if (isBtc) colors.btcContainer else colors.goldContainer
-    val activeBorder = if (isBtc) colors.btcAccent else colors.goldAccent
-    val activeText = if (isBtc) colors.onBtcContainer else colors.onGoldContainer
+    val (activeBorder, activeBg, activeText) = when {
+        selectedAsset == MarketAsset.BTC ->
+            Triple(colors.btcAccent, colors.btcContainer, colors.onBtcContainer)
+        selectedAsset.isForex -> Triple(
+            colors.ema20,
+            colors.ema20.copy(alpha = 0.16f),
+            MaterialTheme.colorScheme.onSurface,
+        )
+        else -> Triple(colors.goldAccent, colors.goldContainer, colors.onGoldContainer)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()

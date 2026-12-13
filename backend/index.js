@@ -119,17 +119,25 @@ async function handleHeartbeat(auth) {
   }
   await batch.commit();
 
-  // Pull oldest pending signal not yet executed for this account
+  // Pull oldest recent active signal not yet executed for THIS specific account
   let pendingSignal = null;
   const sigSnap = await db
     .collection("users")
     .doc(userId)
     .collection("tradeSignals")
-    .where("status", "==", "PENDING")
-    .limit(5)
+    .orderBy("createdAt", "desc")
+    .limit(8)
     .get();
 
+  const freshSignalWindowMs = 15 * 60 * 1000;
   for (const doc of sigSnap.docs) {
+    const sigData = doc.data();
+    if (sigData.status === "EXPIRED") continue;
+    const createdMs = sigData.createdAt && typeof sigData.createdAt.toMillis === "function"
+      ? sigData.createdAt.toMillis()
+      : 0;
+    if (createdMs > 0 && Date.now() - createdMs > freshSignalWindowMs) continue;
+
     const execId = `${doc.id}_${accountId}`;
     const execExists = await db
       .collection("users")
@@ -138,7 +146,7 @@ async function handleHeartbeat(auth) {
       .doc(execId)
       .get();
     if (!execExists.exists) {
-      pendingSignal = { id: doc.id, ...doc.data() };
+      pendingSignal = { id: doc.id, ...sigData };
       break;
     }
   }
