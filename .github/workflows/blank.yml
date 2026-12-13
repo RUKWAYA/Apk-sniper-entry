@@ -1,60 +1,97 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-android-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show repo files
-        run: |
-          ls -la
-          find . -maxdepth 3 \( -name gradlew -o -name package.json -o -name 'build.gradle*' \) -not -path '*/node_modules/*'
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "21"
 
-      - name: Create debug signing keystore
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            cmdline-tools;latest
+            platform-tools
+            platforms;android-36.1
+            build-tools;36.0.0
+
+      - name: Ensure Android SDK licenses are accepted
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          fi
 
-      - name: Accept Android licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Prepare debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64"
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
         run: |
-          if [ -f gradlew ]; then DIR=.
-          elif [ -f android/gradlew ]; then DIR=android
-          else
-            echo "::error::No gradlew found. This repo is not a native Android project."
-            exit 1
-          fi
-          cd "$DIR"
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug --stacktrace
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" --stacktrace
 
-      - name: Upload APK
+      - name: Prepare SniperEntry.apk
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          test -n "$APK_PATH"
+          cp "$APK_PATH" SniperEntry.apk
+          ls -lh SniperEntry.apk
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Android-APK
-          path: '**/build/outputs/apk/debug/*.apk'
+          name: SniperEntry-APK
+          path: SniperEntry.apk
+          retention-days: 90
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest"
+          if ! (
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" SniperEntry.apk --clobber
+            else
+              gh release create "$TAG" SniperEntry.apk \
+                --title "Sniper Entry Latest APK" \
+                --notes "Automated Android APK build for Sniper Entry (XAU/USD & BTC/USD)."
+            fi
+          ); then
+            echo "::warning::APK built and uploaded to workflow artifacts, but publishing to GitHub Releases failed. Enable Read and write permissions in Repository Settings -> Actions -> General -> Workflow permissions."
+          fi
