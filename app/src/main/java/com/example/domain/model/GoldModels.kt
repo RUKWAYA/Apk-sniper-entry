@@ -302,7 +302,9 @@ data class ChartOverlays(
 enum class MobileSectionTab {
     CHART,
     TECHNICALS,
+    RISK,
     STATS,
+    AUTO_TRADE,
 }
 
 sealed interface FeedBanner {
@@ -318,3 +320,59 @@ enum class PriceFlashDirection {
     UP,
     DOWN,
 }
+
+enum class TradeDirection {
+    BUY,
+    SELL,
+}
+
+enum class RiskWarning {
+    NONE,
+    BELOW_MIN_GOLD_LOT,
+    INSUFFICIENT_MARGIN,
+    INVALID_DIRECTION_LEVELS,
+}
+
+data class RiskInputState(
+    val accountBalanceInput: String = "1000",
+    val riskPercentInput: String = "1.0",
+    val direction: TradeDirection = TradeDirection.BUY,
+    val entryPriceInput: String = "",
+    val stopLossInput: String = "",
+    val takeProfitInput: String = "",
+    val leverage: Int = 20,
+    val useLiveEntryAutomatically: Boolean = true,
+)
+
+data class LossSurvivalStep(
+    val consecutiveLosses: Int,
+    val remainingCompoundedUsd: Double,
+    val remainingFixedUsd: Double,
+    val drawdownPercent: Double,
+)
+
+data class RiskCalculationResult(
+    val asset: MarketAsset,
+    val accountBalance: Double,
+    val riskPercent: Double,
+    val riskBudgetUsd: Double,
+    val entryPrice: Double?,
+    val stopLossPrice: Double?,
+    val takeProfitPrice: Double?,
+    val slDistance: Double?,
+    val slDistancePercent: Double?,
+    val recommendedUnits: Double?,
+    val safeUnits: Double?,
+    val safeGoldLots: Double?,
+    val exactGoldLots: Double?,
+    val actualMaxLossUsd: Double?,
+    val actualLossPercent: Double?,
+    val potentialProfitUsd: Double?,
+    val rewardRiskRatio: Double?,
+    val notionalValueUsd: Double?,
+    val requiredMarginUsd: Double?,
+    val minLotLossUsd: Double?,
+    val warning: RiskWarning,
+    val survivalSteps: List<LossSurvivalStep>,
+)
+

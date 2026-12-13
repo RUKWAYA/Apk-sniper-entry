@@ -302,6 +302,33 @@ object TechnicalAnalyzer {
         return (typical.last() - sma) / (0.015 * meanDeviation)
     }
 
+    fun computeAtr(candles: List<GoldCandle>, period: Int = 14): Double? {
+        if (period <= 0 || candles.size <= period) return null
+        var trSum = 0.0
+        for (i in 1..period) {
+            val cur = candles[i]
+            val prevClose = candles[i - 1].close
+            val tr = maxOf(
+                cur.high - cur.low,
+                abs(cur.high - prevClose),
+                abs(cur.low - prevClose),
+            )
+            trSum += tr
+        }
+        var atr = trSum / period
+        for (i in (period + 1) until candles.size) {
+            val cur = candles[i]
+            val prevClose = candles[i - 1].close
+            val tr = maxOf(
+                cur.high - cur.low,
+                abs(cur.high - prevClose),
+                abs(cur.low - prevClose),
+            )
+            atr = ((atr * (period - 1)) + tr) / period
+        }
+        return atr.takeIf { it.isFinite() && it > 0.0 }
+    }
+
     private fun voteMovingAverage(price: Double, ma: Double): SignalAction {
         if (ma <= 0.0) return SignalAction.NEUTRAL
         val diffRatio = (price - ma) / ma

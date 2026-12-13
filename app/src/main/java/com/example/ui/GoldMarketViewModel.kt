@@ -11,6 +11,7 @@ import com.example.data.remote.XausApiService
 import com.example.data.repository.FetchOutcome
 import com.example.data.repository.GoldMarketRepository
 import com.example.domain.analysis.PerformanceCalculator
+import com.example.domain.analysis.RiskCalculator
 import com.example.domain.analysis.TechnicalAnalyzer
 import com.example.domain.model.CachedChartSeries
 import com.example.domain.model.ChartOverlays
@@ -22,10 +23,16 @@ import com.example.domain.model.MarketHistory
 import com.example.domain.model.MobileSectionTab
 import com.example.domain.model.PerformanceMetric
 import com.example.domain.model.PriceFlashDirection
+import com.example.domain.model.RiskCalculationResult
+import com.example.domain.model.RiskInputState
+import com.example.domain.model.SignalAction
 import com.example.domain.model.SpotQuote
 import com.example.domain.model.TechnicalSummary
 import com.example.domain.model.Timeframe
+import com.example.domain.model.TradeDirection
 import com.example.util.MarketFormatters
+import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -47,6 +54,7 @@ data class ComputedChartAnalytics(
     val ema9: List<Double?> = emptyList(),
     val ema20: List<Double?> = emptyList(),
     val ema50: List<Double?> = emptyList(),
+    val atr14: Double? = null,
     val summary: TechnicalSummary = TechnicalSummary.unavailable(),
 )
 
@@ -59,6 +67,7 @@ private data class MarketControlsState(
     val isChartExpanded: Boolean = false,
     val isIndicatorsTableExpanded: Boolean = false,
     val selectedMobileTab: MobileSectionTab = MobileSectionTab.CHART,
+    val riskInput: RiskInputState = RiskInputState(),
 )
 
 private data class SyncStatusState(
@@ -86,12 +95,19 @@ data class GoldMarketUiState(
     val ema9: List<Double?> = emptyList(),
     val ema20: List<Double?> = emptyList(),
     val ema50: List<Double?> = emptyList(),
+    val atr14: Double? = null,
     val overlays: ChartOverlays = ChartOverlays(),
     val isAutoRefreshEnabled: Boolean = true,
     val isDarkTheme: Boolean = true,
     val isChartExpanded: Boolean = false,
     val isIndicatorsTableExpanded: Boolean = false,
     val selectedMobileTab: MobileSectionTab = MobileSectionTab.CHART,
+    val riskInput: RiskInputState = RiskInputState(),
+    val riskResult: RiskCalculationResult = RiskCalculator.calculate(
+        asset = MarketAsset.XAU,
+        input = RiskInputState(),
+        liveSpotPrice = null,
+    ),
     val isInitialSpotLoading: Boolean = true,
     val isChartLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -130,6 +146,11 @@ class GoldMarketViewModel(
                 Timeframe.valueOf(prefs.getString(KEY_TIMEFRAME, Timeframe.M15.name) ?: Timeframe.M15.name)
             }.getOrDefault(Timeframe.M15),
             isDarkTheme = prefs.getBoolean(KEY_DARK_THEME, true),
+            riskInput = RiskInputState(
+                accountBalanceInput = prefs.getString(KEY_RISK_BALANCE, "1000") ?: "1000",
+                riskPercentInput = prefs.getString(KEY_RISK_PERCENT, "1.0") ?: "1.0",
+                leverage = prefs.getInt(KEY_RISK_LEVERAGE, 20).coerceIn(1, 200),
+            ),
         )
     )
     private val syncStatus = MutableStateFlow(SyncStatusState())
@@ -168,6 +189,7 @@ class GoldMarketViewModel(
                     ema9 = TechnicalAnalyzer.computeEmaSeries(closes, 9),
                     ema20 = TechnicalAnalyzer.computeEmaSeries(closes, 20),
                     ema50 = TechnicalAnalyzer.computeEmaSeries(closes, 50),
+                    atr14 = TechnicalAnalyzer.computeAtr(candles, 14),
                     summary = TechnicalAnalyzer.analyze(candles),
                 )
             }
@@ -203,6 +225,13 @@ class GoldMarketViewModel(
             hasAnyData = spot?.priceFor(asset) != null || series.candles.isNotEmpty(),
         )
 
+        val liveAssetPrice = spot?.priceFor(asset) ?: series.candles.lastOrNull()?.close
+        val riskResult = RiskCalculator.calculate(
+            asset = asset,
+            input = ctrl.riskInput,
+            liveSpotPrice = liveAssetPrice,
+        )
+
         GoldMarketUiState(
             selectedAsset = asset,
             selectedTimeframe = ctrl.selectedTimeframe,
@@ -216,12 +245,15 @@ class GoldMarketViewModel(
             ema9 = analytics.ema9,
             ema20 = analytics.ema20,
             ema50 = analytics.ema50,
+            atr14 = analytics.atr14,
             overlays = ctrl.overlays,
             isAutoRefreshEnabled = ctrl.isAutoRefreshEnabled,
             isDarkTheme = ctrl.isDarkTheme,
             isChartExpanded = ctrl.isChartExpanded,
             isIndicatorsTableExpanded = ctrl.isIndicatorsTableExpanded,
             selectedMobileTab = ctrl.selectedMobileTab,
+            riskInput = ctrl.riskInput,
+            riskResult = riskResult,
             isInitialSpotLoading = sync.isInitialSpotLoading && spot?.priceFor(asset) == null,
             isChartLoading = sync.isChartFetching && series.candles.isEmpty(),
             isRefreshing = sync.isManualRefreshing || sync.isChartFetching,
@@ -375,7 +407,15 @@ class GoldMarketViewModel(
 
     fun selectAsset(asset: MarketAsset) {
         if (controls.value.selectedAsset == asset) return
-        controls.value = controls.value.copy(selectedAsset = asset)
+        controls.value = controls.value.copy(
+            selectedAsset = asset,
+            riskInput = controls.value.riskInput.copy(
+                entryPriceInput = "",
+                stopLossInput = "",
+                takeProfitInput = "",
+                useLiveEntryAutomatically = true,
+            ),
+        )
         prefs.edit().putString(KEY_ASSET, asset.name).apply()
         syncStatus.value = syncStatus.value.copy(priceFlash = PriceFlashDirection.NONE)
         val tf = controls.value.selectedTimeframe
@@ -483,6 +523,179 @@ class GoldMarketViewModel(
         controls.value = controls.value.copy(selectedMobileTab = tab)
     }
 
+    fun updateAccountBalance(raw: String) {
+        val sanitized = filterDecimalInput(raw)
+        val current = controls.value.riskInput
+        controls.value = controls.value.copy(
+            riskInput = current.copy(accountBalanceInput = sanitized),
+        )
+        prefs.edit().putString(KEY_RISK_BALANCE, sanitized).apply()
+    }
+
+    fun updateRiskPercent(raw: String) {
+        val sanitized = filterDecimalInput(raw)
+        val current = controls.value.riskInput
+        controls.value = controls.value.copy(
+            riskInput = current.copy(riskPercentInput = sanitized),
+        )
+        prefs.edit().putString(KEY_RISK_PERCENT, sanitized).apply()
+    }
+
+    fun updateRiskLeverage(leverage: Int) {
+        val clamped = leverage.coerceIn(1, 200)
+        controls.value = controls.value.copy(
+            riskInput = controls.value.riskInput.copy(leverage = clamped),
+        )
+        prefs.edit().putInt(KEY_RISK_LEVERAGE, clamped).apply()
+    }
+
+    fun updateRiskDirection(direction: TradeDirection) {
+        val current = controls.value.riskInput
+        if (current.direction == direction) return
+        val entry = effectiveEntryPrice()
+        val oldSl = RiskCalculator.parsePositiveDouble(current.stopLossInput)
+        val oldTp = RiskCalculator.parsePositiveDouble(current.takeProfitInput)
+
+        val newSl = if (entry != null && oldSl != null) {
+            val dist = abs(entry - oldSl)
+            formatPriceInput(if (direction == TradeDirection.BUY) entry - dist else entry + dist)
+        } else {
+            current.stopLossInput
+        }
+        val newTp = if (entry != null && oldTp != null) {
+            val dist = abs(oldTp - entry)
+            formatPriceInput(if (direction == TradeDirection.BUY) entry + dist else entry - dist)
+        } else {
+            current.takeProfitInput
+        }
+        controls.value = controls.value.copy(
+            riskInput = current.copy(
+                direction = direction,
+                stopLossInput = newSl,
+                takeProfitInput = newTp,
+            ),
+        )
+    }
+
+    fun syncRiskFromTechnicalSignal() {
+        val summary = uiState.value.technicalSummary
+        val dir = when (summary.action) {
+            SignalAction.SELL, SignalAction.STRONG_SELL -> TradeDirection.SELL
+            else -> TradeDirection.BUY
+        }
+        updateRiskDirection(dir)
+        val atr = uiState.value.atr14
+        if (atr != null && atr > 0.0) {
+            applyStopLossDistance(atr * 1.5, rrMultiple = 2.0)
+        }
+    }
+
+    fun updateEntryPrice(raw: String) {
+        val sanitized = filterDecimalInput(raw)
+        controls.value = controls.value.copy(
+            riskInput = controls.value.riskInput.copy(
+                entryPriceInput = sanitized,
+                useLiveEntryAutomatically = false,
+            ),
+        )
+    }
+
+    fun useLiveEntryPrice() {
+        val live = uiState.value.activeSpotPrice ?: uiState.value.candles.lastOrNull()?.close
+        controls.value = controls.value.copy(
+            riskInput = controls.value.riskInput.copy(
+                entryPriceInput = live?.let(::formatPriceInput) ?: "",
+                useLiveEntryAutomatically = true,
+            ),
+        )
+    }
+
+    fun updateStopLossPrice(raw: String) {
+        val sanitized = filterDecimalInput(raw)
+        controls.value = controls.value.copy(
+            riskInput = controls.value.riskInput.copy(stopLossInput = sanitized),
+        )
+    }
+
+    fun updateTakeProfitPrice(raw: String) {
+        val sanitized = filterDecimalInput(raw)
+        controls.value = controls.value.copy(
+            riskInput = controls.value.riskInput.copy(takeProfitInput = sanitized),
+        )
+    }
+
+    fun applyStopLossDistance(distance: Double, rrMultiple: Double? = null) {
+        if (!distance.isFinite() || distance <= 0.0) return
+        val entry = effectiveEntryPrice() ?: return
+        val current = controls.value.riskInput
+        val sl = if (current.direction == TradeDirection.BUY) {
+            (entry - distance).coerceAtLeast(0.01)
+        } else {
+            entry + distance
+        }
+        val tp = if (rrMultiple != null) {
+            if (current.direction == TradeDirection.BUY) {
+                entry + distance * rrMultiple
+            } else {
+                (entry - distance * rrMultiple).coerceAtLeast(0.01)
+            }
+        } else {
+            RiskCalculator.parsePositiveDouble(current.takeProfitInput)
+        }
+        controls.value = controls.value.copy(
+            riskInput = current.copy(
+                entryPriceInput = if (current.useLiveEntryAutomatically) formatPriceInput(entry) else current.entryPriceInput,
+                stopLossInput = formatPriceInput(sl),
+                takeProfitInput = tp?.let(::formatPriceInput) ?: current.takeProfitInput,
+            ),
+        )
+    }
+
+    fun applyRewardRatio(rrMultiple: Double) {
+        val entry = effectiveEntryPrice() ?: return
+        val current = controls.value.riskInput
+        val sl = RiskCalculator.parsePositiveDouble(current.stopLossInput) ?: return
+        val slDist = abs(entry - sl)
+        if (slDist <= 0.0) return
+        val tp = if (current.direction == TradeDirection.BUY) {
+            entry + slDist * rrMultiple
+        } else {
+            (entry - slDist * rrMultiple).coerceAtLeast(0.01)
+        }
+        controls.value = controls.value.copy(
+            riskInput = current.copy(takeProfitInput = formatPriceInput(tp)),
+        )
+    }
+
+    private fun effectiveEntryPrice(): Double? {
+        val current = controls.value.riskInput
+        val live = uiState.value.activeSpotPrice ?: uiState.value.candles.lastOrNull()?.close
+        return if (current.useLiveEntryAutomatically) {
+            live ?: RiskCalculator.parsePositiveDouble(current.entryPriceInput)
+        } else {
+            RiskCalculator.parsePositiveDouble(current.entryPriceInput) ?: live
+        }
+    }
+
+    private fun filterDecimalInput(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var dotSeen = false
+        for (ch in raw) {
+            when {
+                ch.isDigit() -> out.append(ch)
+                ch == '.' && !dotSeen -> {
+                    dotSeen = true
+                    if (out.isEmpty()) out.append('0')
+                    out.append('.')
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    private fun formatPriceInput(value: Double): String =
+        String.format(Locale.US, "%.2f", value)
+
     private fun resolveBanner(
         rateLimitSeconds: Int,
         spotOutcome: FetchOutcome?,
@@ -519,6 +732,9 @@ class GoldMarketViewModel(
         private const val KEY_ASSET = "selected_asset"
         private const val KEY_TIMEFRAME = "selected_timeframe"
         private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_RISK_BALANCE = "risk_balance"
+        private const val KEY_RISK_PERCENT = "risk_percent"
+        private const val KEY_RISK_LEVERAGE = "risk_leverage"
 
         fun factory(application: Application): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

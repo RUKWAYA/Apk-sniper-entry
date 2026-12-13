@@ -2,6 +2,7 @@ package com.example
 
 import com.example.domain.analysis.CandleResampler
 import com.example.domain.analysis.PerformanceCalculator
+import com.example.domain.analysis.RiskCalculator
 import com.example.domain.analysis.TechnicalAnalyzer
 import com.example.domain.model.CachedChartSeries
 import com.example.domain.model.DailyHistoryPoint
@@ -11,9 +12,12 @@ import com.example.domain.model.GoldCandle
 import com.example.domain.model.MarketAsset
 import com.example.domain.model.MarketHistory
 import com.example.domain.model.PerformancePeriod
+import com.example.domain.model.RiskInputState
+import com.example.domain.model.RiskWarning
 import com.example.domain.model.SignalAction
 import com.example.domain.model.SpotQuote
 import com.example.domain.model.Timeframe
+import com.example.domain.model.TradeDirection
 import com.example.util.MarketFormatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -161,5 +165,76 @@ class GoldMarketDomainTest {
         assertEquals(47000.0, PerformanceCalculator.findPreviousClose(btcHistory, nowMillis, is24x7Utc = true)!!, 0.001)
         assertEquals(48000.0, btcHistory!!.dayRange!!.high, 0.001)
         assertEquals(45800.0, btcHistory.low52w!!, 0.001)
+    }
+
+    @Test
+    fun riskCalculator_handlesAnyAccountSizeGoldLotsBtcUnitsAndStreakSurvival() {
+        // $10,000 account risking 1% ($100) on XAU/USD with $5 SL -> 20 oz = 0.20 lots
+        val goldResult = RiskCalculator.calculate(
+            asset = MarketAsset.XAU,
+            input = RiskInputState(
+                accountBalanceInput = "10000",
+                riskPercentInput = "1.0",
+                direction = TradeDirection.BUY,
+                entryPriceInput = "3700.00",
+                stopLossInput = "3695.00",
+                takeProfitInput = "3715.00",
+                leverage = 20,
+                useLiveEntryAutomatically = false,
+            ),
+            liveSpotPrice = 3700.0,
+        )
+        assertEquals(100.0, goldResult.riskBudgetUsd, 0.001)
+        assertEquals(0.20, goldResult.safeGoldLots!!, 0.0001)
+        assertEquals(20.0, goldResult.safeUnits!!, 0.001)
+        assertEquals(100.0, goldResult.actualMaxLossUsd!!, 0.001)
+        assertEquals(300.0, goldResult.potentialProfitUsd!!, 0.001)
+        assertEquals(3.0, goldResult.rewardRiskRatio!!, 0.001)
+        assertEquals(RiskWarning.NONE, goldResult.warning)
+        assertEquals(4, goldResult.survivalSteps.size)
+        assertEquals(9900.0, goldResult.survivalSteps[0].remainingCompoundedUsd, 0.01)
+
+        // Small $100 account risking 1% ($1) with $10 SL -> needs 0.1 oz (< 0.01 min lot = 1 oz), triggers warning
+        val tinyAccount = RiskCalculator.calculate(
+            asset = MarketAsset.XAU,
+            input = RiskInputState(
+                accountBalanceInput = "100",
+                riskPercentInput = "1.0",
+                direction = TradeDirection.SELL,
+                entryPriceInput = "3700.00",
+                stopLossInput = "3710.00",
+                leverage = 50,
+                useLiveEntryAutomatically = false,
+            ),
+            liveSpotPrice = 3700.0,
+        )
+        assertEquals(RiskWarning.BELOW_MIN_GOLD_LOT, tinyAccount.warning)
+        assertEquals(10.0, tinyAccount.minLotLossUsd!!, 0.001)
+
+        // BTC/USD sizing: $2,500 account risking 2% ($50) with $500 SL -> 0.1000 BTC
+        val btcResult = RiskCalculator.calculate(
+            asset = MarketAsset.BTC,
+            input = RiskInputState(
+                accountBalanceInput = "2500",
+                riskPercentInput = "2.0",
+                direction = TradeDirection.BUY,
+                entryPriceInput = "47500",
+                stopLossInput = "47000",
+                takeProfitInput = "48500",
+                leverage = 10,
+                useLiveEntryAutomatically = false,
+            ),
+            liveSpotPrice = 47500.0,
+        )
+        assertEquals(0.10, btcResult.safeUnits!!, 0.0001)
+        assertEquals(50.0, btcResult.actualMaxLossUsd!!, 0.001)
+        assertEquals(100.0, btcResult.potentialProfitUsd!!, 0.001)
+        assertEquals(RiskWarning.NONE, btcResult.warning)
+
+        // ATR calculation sanity check
+        val candles = (0 until 20).map { i ->
+            GoldCandle(1_796_000_000L + i * 900L, 3700.0, 3704.0, 3698.0, 3701.0, 100.0)
+        }
+        assertEquals(6.0, TechnicalAnalyzer.computeAtr(candles, 14)!!, 0.001)
     }
 }

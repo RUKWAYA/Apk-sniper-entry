@@ -51,8 +51,27 @@
 
     <!-- Tabs / Mobile & Adaptive views -->
     <string name="tab_overview">Chart</string>
-    <string name="tab_technicals">Technicals</string>
+    <string name="tab_technicals">Signals</string>
+    <string name="tab_risk">Risk</string>
     <string name="tab_markets">Stats</string>
+    <string name="tab_auto_trade">Auto</string>
+
+    <!-- Auto Trading & MT4/MT5 -->
+    <string name="section_auto_trade">MT4 &amp; MT5 Auto Trading</string>
+    <string name="auto_trade_subtitle">EA-verified broker connection &amp; profit protection</string>
+    <string name="label_add_broker_account">Add Broker Account</string>
+    <string name="label_emergency_close_all">EMERGENCY CLOSE ALL</string>
+    <string name="label_queue_signal_ea">Queue Live Signal to EA</string>
+    <string name="label_save_protection">Save Risk &amp; Trailing Rules</string>
+    <string name="label_ea_files_token">EA Files &amp; Token</string>
+    <string name="label_disconnect">Disconnect</string>
+    <string name="label_reconnect">Reconnect</string>
+    <string name="label_demo_mode">DEMO MODE</string>
+    <string name="label_real_mode">REAL MODE</string>
+    <string name="section_recommended_ib">Recommended IB Brokers</string>
+    <string name="recommended_ib_subtitle">Open an MT4/MT5 account via our official partner links</string>
+    <string name="label_open_ib">Open</string>
+    <string name="recommended_ib_disclaimer">Partner IB referral links. Trading Forex, Gold &amp; CFDs carries risk; always test with DEMO mode first.</string>
 
     <!-- Performance periods -->
     <string name="period_day">1 Day</string>
@@ -118,4 +137,38 @@
     <string name="error_network_cached">Connection issue — displaying last verified cached XAUS market data.</string>
     <string name="loading_chart">Loading live %1$s candles…</string>
     <string name="loading_spot">Fetching real spot quote…</string>
+
+    <!-- Risk Management & Position Sizing -->
+    <string name="section_risk_management">Risk &amp; Position Sizer</string>
+    <string name="risk_subtitle">Lose strictly what you plan from any account size</string>
+    <string name="label_account_size">Account Balance (USD)</string>
+    <string name="label_risk_percent">Max Risk %</string>
+    <string name="label_max_loss_budget">Max Loss Budget</string>
+    <string name="label_direction">Trade Side</string>
+    <string name="label_sync_signal">Sync Signal</string>
+    <string name="label_entry_price">Entry Price ($)</string>
+    <string name="label_use_live">Live</string>
+    <string name="label_stop_loss">Stop Loss ($)</string>
+    <string name="label_take_profit">Take Profit ($)</string>
+    <string name="label_leverage">Leverage</string>
+    <string name="label_recommended_lot">Safe Lot Size</string>
+    <string name="label_recommended_btc">Safe Position Size</string>
+    <string name="label_actual_loss">Loss at SL</string>
+    <string name="label_target_profit">Profit at TP</string>
+    <string name="label_notional_value">Position Value</string>
+    <string name="label_required_margin">Required Margin</string>
+    <string name="label_sl_distance">SL Distance</string>
+    <string name="label_risk_reward">Risk : Reward</string>
+    <string name="label_losing_streak_title">Drawdown Survival (Consecutive Losses)</string>
+    <string name="label_losing_streak_subtitle">Remaining balance if you hit Stop Loss multiple times in a row</string>
+    <string name="label_col_streak">Streak</string>
+    <string name="label_col_compounded">Compounded</string>
+    <string name="label_col_fixed">Fixed $</string>
+    <string name="risk_badge_safe">DISCIPLINED</string>
+    <string name="risk_badge_elevated">ELEVATED</string>
+    <string name="risk_badge_high">HIGH RISK</string>
+    <string name="risk_warning_min_lot">Account / SL too small for 0.01 min lot (1 oz): 0.01 lot risks %1$s (%2$s). Tighten SL or raise account size.</string>
+    <string name="risk_warning_margin">Required margin (%1$s) exceeds your %2$s balance at %3$dx leverage. Raise leverage or widen SL.</string>
+    <string name="risk_warning_direction">For %1$s, Stop Loss must be %2$s Entry and Take Profit %3$s Entry.</string>
+    <string name="risk_prompt_enter_sl">Select an SL preset or enter your Stop Loss price to compute your exact lot size.</string>
 </resources>

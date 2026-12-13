@@ -1,0 +1,338 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidAccountIdentity(data, userId) {
+      return data.userId == userId &&
+             data.platform in ['MT4', 'MT5'] &&
+             data.brokerName is string && data.brokerName.size() > 0 && data.brokerName.size() <= 60 &&
+             data.brokerServer is string && data.brokerServer.size() > 0 && data.brokerServer.size() <= 80 &&
+             data.accountLogin is string && data.accountLogin.size() > 0 && data.accountLogin.size() <= 32 &&
+             data.requestedMode in ['DEMO', 'REAL'] &&
+             data.detectedAccountType in ['UNKNOWN', 'DEMO', 'REAL'] &&
+             data.realModeConfirmed is bool &&
+             (data.requestedMode == 'DEMO' || data.realModeConfirmed) &&
+             data.bridgeUrl is string && data.bridgeUrl.size() <= 300 &&
+             data.pairingTokenHash is string && data.pairingTokenHash.size() >= 16 && data.pairingTokenHash.size() <= 128 &&
+             data.credentialFingerprint is string && data.credentialFingerprint.size() >= 8 && data.credentialFingerprint.size() <= 128;
+    }
+
+    function isValidAccountTelemetry(data) {
+      return data.eaConfirmedConnected is bool &&
+             data.eaStatus in ['AWAITING_EA', 'CONNECTED', 'DISCONNECTED', 'RECONNECTING', 'ERROR'] &&
+             (!('eaErrorMessage' in data) || data.eaErrorMessage == null || (data.eaErrorMessage is string && data.eaErrorMessage.size() <= 240)) &&
+             (!('eaTerminalBuild' in data) || data.eaTerminalBuild == null || (data.eaTerminalBuild is string && data.eaTerminalBuild.size() <= 64)) &&
+             data.accountCurrency is string && data.accountCurrency.size() <= 12 &&
+             data.balance is number && data.balance >= 0 &&
+             data.equity is number && data.equity >= 0 &&
+             data.freeMargin is number && data.freeMargin >= 0 &&
+             data.dailyPnl is number &&
+             data.monthlyPnl is number &&
+             data.drawdownPercent is number && data.drawdownPercent >= 0 && data.drawdownPercent <= 100 &&
+             data.autoTradingEnabled is bool &&
+             data.riskLimitHalted is bool &&
+             (!('riskHaltReason' in data) || data.riskHaltReason == null || (data.riskHaltReason is string && data.riskHaltReason.size() <= 200));
+    }
+
+    function isValidAccountProtection(data) {
+      return data.lotSize is number && data.lotSize >= 0.01 && data.lotSize <= 100.0 &&
+             data.maxOpenPositions is int && data.maxOpenPositions >= 1 && data.maxOpenPositions <= 50 &&
+             data.stopLossMode in ['PIPS', 'PRICE', 'ATR'] &&
+             data.stopLossPips is number && data.stopLossPips >= 0 &&
+             data.stopLossPriceDistance is number && data.stopLossPriceDistance >= 0 &&
+             data.takeProfitPips is number && data.takeProfitPips >= 0 &&
+             data.requireStopLoss is bool &&
+             data.maxDailyLossPercent is number && data.maxDailyLossPercent >= 0.1 && data.maxDailyLossPercent <= 100 &&
+             data.maxDrawdownPercent is number && data.maxDrawdownPercent >= 0.1 && data.maxDrawdownPercent <= 100 &&
+             data.trailingEnabled is bool &&
+             data.trailingActivationPips is number && data.trailingActivationPips >= 0 &&
+             data.trailingDistancePips is number && data.trailingDistancePips >= 0 &&
+             data.trailingStepPips is number && data.trailingStepPips >= 0 &&
+             data.breakEvenEnabled is bool &&
+             data.breakEvenTriggerPips is number && data.breakEvenTriggerPips >= 0 &&
+             data.breakEvenLockPips is number && data.breakEvenLockPips >= 0 &&
+             data.profitLockEnabled is bool &&
+             data.profitLockTriggerUsd is number && data.profitLockTriggerUsd >= 0 &&
+             data.profitLockPercent is number && data.profitLockPercent >= 0 && data.profitLockPercent <= 100 &&
+             data.partialCloseEnabled is bool &&
+             data.partialCloseTriggerPips is number && data.partialCloseTriggerPips >= 0 &&
+             data.partialClosePercent is number && data.partialClosePercent >= 1 && data.partialClosePercent <= 100 &&
+             data.allowedSymbols is list && data.allowedSymbols.size() <= 10;
+    }
+
+    function isValidTradingAccount(data, userId) {
+      return isValidAccountIdentity(data, userId) &&
+             isValidAccountTelemetry(data) &&
+             isValidAccountProtection(data) &&
+             (!('lastHeartbeatAt' in data) || data.lastHeartbeatAt == null || (data.lastHeartbeatAt is timestamp && data.lastHeartbeatAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTradeSignal(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.signalKey is string && data.signalKey.size() >= 6 && data.signalKey.size() <= 128 &&
+             data.asset in ['XAU', 'BTC'] &&
+             data.symbolHint is string && data.symbolHint.size() >= 3 && data.symbolHint.size() <= 24 &&
+             data.timeframe is string && data.timeframe.size() >= 2 && data.timeframe.size() <= 8 &&
+             data.direction in ['BUY', 'SELL'] &&
+             data.signalAction in ['STRONG_BUY', 'BUY', 'SELL', 'STRONG_SELL'] &&
+             data.referencePrice is number && data.referencePrice > 0 &&
+             isOptionalNumber(data, 'suggestedStopLoss') &&
+             isOptionalNumber(data, 'suggestedTakeProfit') &&
+             isOptionalNumber(data, 'atr14') &&
+             data.confidenceScore is number && data.confidenceScore >= -1.0 && data.confidenceScore <= 1.0 &&
+             data.status in ['PENDING', 'DISPATCHED', 'EXECUTED', 'SKIPPED', 'EXPIRED'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidOpenPosition(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.accountId is string && isValidId(data.accountId) &&
+             data.platform in ['MT4', 'MT5'] &&
+             data.ticket is string && data.ticket.size() >= 1 && data.ticket.size() <= 64 &&
+             isOptionalString(data, 'signalId', 128) &&
+             data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24 &&
+             data.direction in ['BUY', 'SELL'] &&
+             data.lots is number && data.lots > 0 &&
+             data.entryPrice is number && data.entryPrice > 0 &&
+             data.currentPrice is number && data.currentPrice > 0 &&
+             data.stopLoss is number && data.stopLoss >= 0 &&
+             data.takeProfit is number && data.takeProfit >= 0 &&
+             data.floatingProfit is number &&
+             data.trailingStatus in ['ARMED', 'TRAILING', 'BREAKEVEN', 'PROFIT_LOCKED', 'OFF'] &&
+             data.partialClosed is bool &&
+             data.openedAtIso is string && data.openedAtIso.size() <= 64 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTradeExecution(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.accountId is string && isValidId(data.accountId) &&
+             data.platform in ['MT4', 'MT5'] &&
+             data.brokerName is string && data.brokerName.size() >= 1 && data.brokerName.size() <= 60 &&
+             data.accountMode in ['DEMO', 'REAL'] &&
+             data.signalId is string && data.signalId.size() >= 1 && data.signalId.size() <= 128 &&
+             data.ticket is string && data.ticket.size() >= 1 && data.ticket.size() <= 64 &&
+             data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 24 &&
+             data.direction in ['BUY', 'SELL'] &&
+             data.lots is number && data.lots > 0 &&
+             data.entryPrice is number && data.entryPrice >= 0 &&
+             isOptionalNumber(data, 'closePrice') &&
+             data.stopLoss is number && data.stopLoss >= 0 &&
+             data.takeProfit is number && data.takeProfit >= 0 &&
+             data.profitUsd is number &&
+             data.status in ['FILLED', 'CLOSED', 'REJECTED', 'DUPLICATE_SKIPPED', 'RISK_BLOCKED'] &&
+             isOptionalString(data, 'note', 240) &&
+             isOptionalString(data, 'closedAtIso', 64) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEaCommand(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.accountId is string && isValidId(data.accountId) &&
+             data.commandType in ['CLOSE_ALL', 'DISCONNECT', 'RECONNECT', 'PAUSE_AUTO'] &&
+             data.status in ['PENDING', 'ACKED', 'FAILED'] &&
+             isOptionalString(data, 'resultMessage', 240) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/tradingAccounts/{accountId} {
+      allow get: if isOwner(userId) && isValidId(accountId);
+      allow list: if isOwner(userId);
+
+      // Client cannot self-confirm EA connection or forge detected account type
+      allow create: if isOwner(userId) &&
+                       isValidId(accountId) &&
+                       isValidTradingAccount(incoming(), userId) &&
+                       incoming().eaConfirmedConnected == false &&
+                       incoming().detectedAccountType == 'UNKNOWN' &&
+                       incoming().eaStatus == 'AWAITING_EA' &&
+                       incoming().keys().hasAll([
+                         'userId', 'platform', 'brokerName', 'brokerServer', 'accountLogin',
+                         'requestedMode', 'detectedAccountType', 'realModeConfirmed',
+                         'eaConfirmedConnected', 'eaStatus', 'accountCurrency',
+                         'balance', 'equity', 'freeMargin', 'dailyPnl', 'monthlyPnl',
+                         'drawdownPercent', 'autoTradingEnabled', 'riskLimitHalted',
+                         'lotSize', 'maxOpenPositions', 'stopLossMode', 'stopLossPips',
+                         'stopLossPriceDistance', 'takeProfitPips', 'requireStopLoss',
+                         'trailingEnabled', 'trailingActivationPips', 'trailingDistancePips',
+                         'trailingStepPips', 'breakEvenEnabled', 'breakEvenTriggerPips',
+                         'breakEvenLockPips', 'profitLockEnabled', 'profitLockTriggerUsd',
+                         'profitLockPercent', 'partialCloseEnabled', 'partialCloseTriggerPips',
+                         'partialClosePercent', 'maxDailyLossPercent', 'maxDrawdownPercent',
+                         'bridgeUrl', 'pairingTokenHash', 'credentialFingerprint',
+                         'allowedSymbols', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'platform', 'brokerName', 'brokerServer', 'accountLogin',
+                         'requestedMode', 'detectedAccountType', 'realModeConfirmed',
+                         'eaConfirmedConnected', 'eaStatus', 'eaErrorMessage', 'eaTerminalBuild',
+                         'accountCurrency', 'balance', 'equity', 'freeMargin', 'dailyPnl',
+                         'monthlyPnl', 'drawdownPercent', 'autoTradingEnabled', 'riskLimitHalted',
+                         'riskHaltReason', 'lotSize', 'maxOpenPositions', 'stopLossMode',
+                         'stopLossPips', 'stopLossPriceDistance', 'takeProfitPips', 'requireStopLoss',
+                         'trailingEnabled', 'trailingActivationPips', 'trailingDistancePips',
+                         'trailingStepPips', 'breakEvenEnabled', 'breakEvenTriggerPips',
+                         'breakEvenLockPips', 'profitLockEnabled', 'profitLockTriggerUsd',
+                         'profitLockPercent', 'partialCloseEnabled', 'partialCloseTriggerPips',
+                         'partialClosePercent', 'maxDailyLossPercent', 'maxDrawdownPercent',
+                         'bridgeUrl', 'pairingTokenHash', 'credentialFingerprint',
+                         'allowedSymbols', 'lastHeartbeatAt', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(accountId) &&
+                       isValidTradingAccount(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().detectedAccountType == existing().detectedAccountType &&
+                       (incoming().eaConfirmedConnected == false || incoming().eaConfirmedConnected == existing().eaConfirmedConnected) &&
+                       (
+                         // Action 1: Toggle auto trading or update protection/risk settings
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'autoTradingEnabled', 'riskLimitHalted', 'riskHaltReason',
+                           'lotSize', 'maxOpenPositions', 'stopLossMode', 'stopLossPips',
+                           'stopLossPriceDistance', 'takeProfitPips', 'requireStopLoss',
+                           'trailingEnabled', 'trailingActivationPips', 'trailingDistancePips',
+                           'trailingStepPips', 'breakEvenEnabled', 'breakEvenTriggerPips',
+                           'breakEvenLockPips', 'profitLockEnabled', 'profitLockTriggerUsd',
+                           'profitLockPercent', 'partialCloseEnabled', 'partialCloseTriggerPips',
+                           'partialClosePercent', 'maxDailyLossPercent', 'maxDrawdownPercent',
+                           'allowedSymbols', 'bridgeUrl', 'updatedAt'
+                         ]) ||
+                         // Action 2: Switch DEMO/REAL mode with explicit confirmation
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'requestedMode', 'realModeConfirmed', 'autoTradingEnabled', 'updatedAt'
+                           ]) &&
+                           (incoming().requestedMode == 'DEMO' || incoming().realModeConfirmed == true)
+                         ) ||
+                         // Action 3: Disconnect / reconnect / rotate pairing & credentials
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'eaConfirmedConnected', 'eaStatus', 'eaErrorMessage',
+                             'autoTradingEnabled', 'pairingTokenHash', 'credentialFingerprint',
+                             'bridgeUrl', 'updatedAt'
+                           ]) &&
+                           incoming().eaStatus in ['AWAITING_EA', 'DISCONNECTED', 'RECONNECTING'] &&
+                           (incoming().eaStatus != 'DISCONNECTED' || (incoming().eaConfirmedConnected == false && incoming().autoTradingEnabled == false))
+                         )
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(accountId);
+    }
+
+    match /users/{userId}/tradeSignals/{signalId} {
+      allow get: if isOwner(userId) && isValidId(signalId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(signalId) &&
+                       isValidTradeSignal(incoming(), userId) &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'userId', 'signalKey', 'asset', 'symbolHint', 'timeframe',
+                         'direction', 'signalAction', 'referencePrice', 'confidenceScore',
+                         'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'signalKey', 'asset', 'symbolHint', 'timeframe',
+                         'direction', 'signalAction', 'referencePrice', 'suggestedStopLoss',
+                         'suggestedTakeProfit', 'atr14', 'confidenceScore',
+                         'status', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(signalId) &&
+                       isValidTradeSignal(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().signalKey == existing().signalKey &&
+                       existing().status in ['PENDING', 'DISPATCHED'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(signalId);
+    }
+
+    match /users/{userId}/openPositions/{positionId} {
+      // Open positions are strictly synced from EA/Backend (read-only for client UI)
+      allow get: if isOwner(userId) && isValidId(positionId);
+      allow list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId}/tradeExecutions/{executionId} {
+      // Execution history is strictly written by EA/Backend (immutable audit trail)
+      allow get: if isOwner(userId) && isValidId(executionId);
+      allow list: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId}/eaCommands/{commandId} {
+      allow get: if isOwner(userId) && isValidId(commandId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidEaCommand(incoming(), userId) &&
+                       incoming().status == 'PENDING' &&
+                       exists(/databases/$(database)/documents/users/$(userId)/tradingAccounts/$(incoming().accountId)) &&
+                       incoming().keys().hasAll([
+                         'userId', 'accountId', 'commandType', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'accountId', 'commandType', 'status', 'resultMessage',
+                         'createdAt', 'updatedAt'
+                       ]);
+
+      // Terminal states ACKED/FAILED cannot be mutated back
+      allow update: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidEaCommand(incoming(), userId) &&
+                       existing().status == 'PENDING' &&
+                       incoming().userId == existing().userId &&
+                       incoming().accountId == existing().accountId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultMessage', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+  }
+}

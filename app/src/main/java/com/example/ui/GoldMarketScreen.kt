@@ -2,6 +2,8 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,17 +18,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CandlestickChart
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CandlestickChart
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,31 +45,51 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.data.repository.AutoTradeRepository
 import com.example.domain.model.MobileSectionTab
 import com.example.ui.components.AssetSwitcherBar
+import com.example.ui.components.AutoTradeAuthCard
+import com.example.ui.components.AutoTradeDashboardSection
 import com.example.ui.components.BullionMetricsCard
 import com.example.ui.components.FeedStatusBanner
 import com.example.ui.components.HeroPriceStrip
 import com.example.ui.components.InteractiveCandlestickCard
 import com.example.ui.components.MarketRangesCard
 import com.example.ui.components.PerformanceStripCard
+import com.example.ui.components.RecommendedIbBrokersCard
+import com.example.ui.components.RiskManagementCard
 import com.example.ui.components.TechnicalSignalCard
 import com.example.ui.components.TerminalTopBar
 import com.example.ui.components.TimeframeSelectorBar
+import com.example.ui.components.authStateFlow
 import com.example.ui.theme.LocalMarketColors
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @Composable
 fun GoldMarketScreen(
@@ -148,7 +177,14 @@ fun GoldMarketScreen(
                                         contentDescription = stringResource(R.string.tab_overview),
                                     )
                                 },
-                                label = { Text(text = stringResource(R.string.tab_overview)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tab_overview),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = itemColors,
                                 modifier = Modifier.testTag("nav_tab_chart"),
                             )
@@ -165,9 +201,40 @@ fun GoldMarketScreen(
                                         contentDescription = stringResource(R.string.tab_technicals),
                                     )
                                 },
-                                label = { Text(text = stringResource(R.string.tab_technicals)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tab_technicals),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = itemColors,
                                 modifier = Modifier.testTag("nav_tab_technicals"),
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedMobileTab == MobileSectionTab.RISK,
+                                onClick = { viewModel.selectMobileTab(MobileSectionTab.RISK) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.RISK) {
+                                            Icons.Filled.Shield
+                                        } else {
+                                            Icons.Outlined.Shield
+                                        },
+                                        contentDescription = stringResource(R.string.tab_risk),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tab_risk),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                colors = itemColors,
+                                modifier = Modifier.testTag("nav_tab_risk"),
                             )
                             NavigationBarItem(
                                 selected = state.selectedMobileTab == MobileSectionTab.STATS,
@@ -182,9 +249,40 @@ fun GoldMarketScreen(
                                         contentDescription = stringResource(R.string.tab_markets),
                                     )
                                 },
-                                label = { Text(text = stringResource(R.string.tab_markets)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tab_markets),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = itemColors,
                                 modifier = Modifier.testTag("nav_tab_stats"),
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedMobileTab == MobileSectionTab.AUTO_TRADE,
+                                onClick = { viewModel.selectMobileTab(MobileSectionTab.AUTO_TRADE) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.AUTO_TRADE) {
+                                            Icons.Filled.Bolt
+                                        } else {
+                                            Icons.Outlined.Bolt
+                                        },
+                                        contentDescription = stringResource(R.string.tab_auto_trade),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.tab_auto_trade),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                colors = itemColors,
+                                modifier = Modifier.testTag("nav_tab_auto_trade"),
                             )
                         }
                     }
@@ -317,6 +415,9 @@ private fun ExpandedTerminalLayout(
                     isTableExpanded = state.isIndicatorsTableExpanded,
                     onToggleTable = viewModel::toggleIndicatorsTableExpanded,
                 )
+                RiskManagementCardSection(state = state, viewModel = viewModel)
+                AutoTradeSectionHost(state = state)
+                RecommendedIbBrokersCard()
                 MarketRangesCard(
                     history = state.history,
                     currentSpot = state.activeSpotPrice,
@@ -434,6 +535,18 @@ private fun MediumTabletLayout(
                     )
                 }
             }
+            RiskManagementCardSection(
+                state = state,
+                viewModel = viewModel,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            AutoTradeSectionHost(
+                state = state,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            RecommendedIbBrokersCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             AttributionFooter(modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
@@ -483,6 +596,10 @@ private fun CompactPhoneLayout(
 
         when (state.selectedMobileTab) {
             MobileSectionTab.CHART -> {
+                AutoTradeQuickEntryStrip(
+                    onOpenAutoTrade = { viewModel.selectMobileTab(MobileSectionTab.AUTO_TRADE) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
                 InteractiveCandlestickCard(
                     asset = state.selectedAsset,
                     timeframe = state.selectedTimeframe,
@@ -535,6 +652,14 @@ private fun CompactPhoneLayout(
                 )
             }
 
+            MobileSectionTab.RISK -> {
+                RiskManagementCardSection(
+                    state = state,
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
             MobileSectionTab.STATS -> {
                 PerformanceStripCard(
                     metrics = state.performanceMetrics,
@@ -553,11 +678,173 @@ private fun CompactPhoneLayout(
                     chartLastClose = state.candles.lastOrNull()?.close,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
+                RecommendedIbBrokersCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
+            MobileSectionTab.AUTO_TRADE -> {
+                AutoTradeSectionHost(
+                    state = state,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                RecommendedIbBrokersCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
         }
 
         AttributionFooter(modifier = Modifier.padding(horizontal = 16.dp))
     }
+}
+
+@Composable
+private fun AutoTradeQuickEntryStrip(
+    onOpenAutoTrade: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMarketColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("auto_trade_quick_entry_strip")
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.cardSurface)
+            .border(1.dp, colors.goldAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onOpenAutoTrade)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(colors.goldContainer)
+                    .border(1.dp, colors.goldAccent.copy(alpha = 0.5f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Bolt,
+                    contentDescription = null,
+                    tint = colors.onGoldContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = stringResource(R.string.section_auto_trade),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Connect DEMO/REAL · EAs & Recommended IBs",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = stringResource(R.string.section_auto_trade),
+            tint = colors.goldAccent,
+        )
+    }
+}
+
+@Composable
+private fun AutoTradeSectionHost(
+    state: GoldMarketUiState,
+    modifier: Modifier = Modifier,
+) {
+    val authUser by remember { Firebase.auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val signedInUser = authUser
+    if (signedInUser == null) {
+        AutoTradeAuthCard(modifier = modifier)
+        return
+    }
+
+    val context = LocalContext.current
+    key(signedInUser.uid) {
+        val autoViewModel: AutoTradeViewModel = viewModel(
+            key = "auto_trade_${signedInUser.uid}",
+            factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    AutoTradeViewModel(
+                        repository = AutoTradeRepository(context.applicationContext),
+                        currentUserId = signedInUser.uid,
+                    ) as T
+            },
+        )
+        val autoState by autoViewModel.uiState.collectAsStateWithLifecycle()
+
+        AutoTradeDashboardSection(
+            autoState = autoState,
+            userEmail = signedInUser.email,
+            activeAsset = state.selectedAsset,
+            activeTimeframe = state.selectedTimeframe,
+            technicalSummary = state.technicalSummary,
+            latestCandleTimestampSec = state.candles.lastOrNull()?.timestampSec,
+            activeSpotPrice = state.activeSpotPrice ?: state.candles.lastOrNull()?.close,
+            atr14 = state.atr14,
+            getSavedEaToken = autoViewModel::getSavedEaToken,
+            onSelectAccount = autoViewModel::selectAccount,
+            onCreateAccount = autoViewModel::createAccount,
+            onSaveProtection = autoViewModel::saveProtectionSettings,
+            onToggleAutoTrading = autoViewModel::toggleAutoTrading,
+            onRequestModeSwitch = autoViewModel::requestModeSwitch,
+            onConfirmRealMode = autoViewModel::confirmRealModeSwitch,
+            onDismissRealMode = autoViewModel::dismissRealModeDialog,
+            onDisconnectAccount = autoViewModel::disconnectAccount,
+            onReconnectAccount = autoViewModel::reconnectAccount,
+            onDeleteAccount = autoViewModel::deleteAccount,
+            onPublishLiveSignal = autoViewModel::publishLiveSignal,
+            onEmergencyCloseAll = autoViewModel::emergencyCloseAll,
+            onDismissCredentialsDialog = autoViewModel::dismissCredentialsDialog,
+            onClearBanner = autoViewModel::clearBanner,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun RiskManagementCardSection(
+    state: GoldMarketUiState,
+    viewModel: GoldMarketViewModel,
+    modifier: Modifier = Modifier,
+) {
+    RiskManagementCard(
+        asset = state.selectedAsset,
+        input = state.riskInput,
+        result = state.riskResult,
+        liveSpotPrice = state.activeSpotPrice ?: state.candles.lastOrNull()?.close,
+        atr14 = state.atr14,
+        onAccountBalanceChange = viewModel::updateAccountBalance,
+        onRiskPercentChange = viewModel::updateRiskPercent,
+        onDirectionChange = viewModel::updateRiskDirection,
+        onSyncSignal = viewModel::syncRiskFromTechnicalSignal,
+        onEntryChange = viewModel::updateEntryPrice,
+        onUseLiveEntry = viewModel::useLiveEntryPrice,
+        onStopLossChange = viewModel::updateStopLossPrice,
+        onApplySlDistance = viewModel::applyStopLossDistance,
+        onTakeProfitChange = viewModel::updateTakeProfitPrice,
+        onApplyRewardRatio = viewModel::applyRewardRatio,
+        onLeverageChange = viewModel::updateRiskLeverage,
+        modifier = modifier,
+    )
 }
 
 @Composable

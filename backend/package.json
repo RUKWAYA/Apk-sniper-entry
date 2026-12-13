@@ -1,0 +1,16 @@
+{
+  "name": "sniper-entry-ea-bridge",
+  "version": "1.0.0",
+  "description": "Secure Cloud Bridge API for Sniper Entry MT4 and MT5 Expert Advisors",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  },
+  "scripts": {
+    "test": "node --test bridge.test.js"
+  }
+}
