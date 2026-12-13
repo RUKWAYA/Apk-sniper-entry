@@ -20,13 +20,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK
+      - name: Install Android 36.1 SDK
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          yes | sdkmanager --install "platforms;android-36.1" "build-tools;36.0.0" || \
-            yes | sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+          sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
 
       - name: Restore debug keystore
         run: |
@@ -43,24 +42,12 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          set -o pipefail
           chmod +x gradlew
           ./gradlew :app:assembleDebug \
             --no-daemon \
             --no-configuration-cache \
             --max-workers=2 \
-            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
-            --stacktrace 2>&1 | tee gradle-build.log
-
-      - name: Upload failure log
-        if: failure()
-        run: |
-          if [ -f gradle-build.log ]; then
-            echo "### Gradle Failure Tail" >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 60 gradle-build.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
