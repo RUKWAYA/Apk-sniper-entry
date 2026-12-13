@@ -58,8 +58,8 @@
 
     <!-- Auto Trading & MT4/MT5 -->
     <string name="section_auto_trade">MT4 &amp; MT5 Auto Trading</string>
-    <string name="auto_trade_subtitle">EA-verified broker connection &amp; profit protection</string>
-    <string name="label_add_broker_account">Add Broker Account</string>
+    <string name="auto_trade_subtitle">No Login Mode · Saved on this device</string>
+    <string name="label_add_broker_account">Connect MT4 / MT5</string>
     <string name="label_emergency_close_all">EMERGENCY CLOSE ALL</string>
     <string name="label_queue_signal_ea">Queue Live Signal to EA</string>
     <string name="label_save_protection">Save Risk &amp; Trailing Rules</string>

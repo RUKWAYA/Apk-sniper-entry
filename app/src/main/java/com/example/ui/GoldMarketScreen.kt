@@ -73,7 +73,6 @@ import com.example.R
 import com.example.data.repository.AutoTradeRepository
 import com.example.domain.model.MobileSectionTab
 import com.example.ui.components.AssetSwitcherBar
-import com.example.ui.components.AutoTradeAuthCard
 import com.example.ui.components.AutoTradeDashboardSection
 import com.example.ui.components.BullionMetricsCard
 import com.example.ui.components.FeedStatusBanner
@@ -746,7 +745,7 @@ private fun AutoTradeQuickEntryStrip(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Connect DEMO/REAL · EAs & Recommended IBs",
+                    text = "Connect MT4 & MT5 · No login needed",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                     maxLines = 1,
@@ -771,21 +770,18 @@ private fun AutoTradeSectionHost(
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
     val signedInUser = authUser
-    if (signedInUser == null) {
-        AutoTradeAuthCard(modifier = modifier)
-        return
-    }
+    val workspaceId = signedInUser?.uid ?: AutoTradeRepository.LOCAL_WORKSPACE_ID
 
     val context = LocalContext.current
-    key(signedInUser.uid) {
+    key(workspaceId) {
         val autoViewModel: AutoTradeViewModel = viewModel(
-            key = "auto_trade_${signedInUser.uid}",
+            key = "auto_trade_$workspaceId",
             factory = object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T =
                     AutoTradeViewModel(
                         repository = AutoTradeRepository(context.applicationContext),
-                        currentUserId = signedInUser.uid,
+                        currentUserId = workspaceId,
                     ) as T
             },
         )
@@ -793,7 +789,8 @@ private fun AutoTradeSectionHost(
 
         AutoTradeDashboardSection(
             autoState = autoState,
-            userEmail = signedInUser.email,
+            isCloudSignedIn = signedInUser != null,
+            userEmail = signedInUser?.email,
             activeAsset = state.selectedAsset,
             activeTimeframe = state.selectedTimeframe,
             technicalSummary = state.technicalSummary,

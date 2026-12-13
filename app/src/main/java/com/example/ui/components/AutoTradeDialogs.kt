@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.AutoTradeRepository
 import com.example.domain.model.AccountCreationInput
 import com.example.domain.model.AccountMode
 import com.example.domain.model.StopLossMode
@@ -62,6 +66,28 @@ import com.example.domain.model.TradingAccount
 import com.example.domain.model.TradingPlatform
 import com.example.ui.theme.LocalMarketColors
 import com.example.ui.theme.MarketTextStyles
+
+private data class BrokerPreset(
+    val name: String,
+    val mt4DemoServer: String,
+    val mt4RealServer: String,
+    val mt5DemoServer: String,
+    val mt5RealServer: String,
+) {
+    fun serverFor(platform: TradingPlatform, mode: AccountMode): String = when (platform) {
+        TradingPlatform.MT4 -> if (mode == AccountMode.REAL) mt4RealServer else mt4DemoServer
+        TradingPlatform.MT5 -> if (mode == AccountMode.REAL) mt5RealServer else mt5DemoServer
+    }
+}
+
+private val QuickBrokerPresets = listOf(
+    BrokerPreset("Exness", "Exness-Trial", "Exness-Real", "Exness-MT5Trial", "Exness-MT5Real"),
+    BrokerPreset("Deriv", "Deriv-Demo", "Deriv-Server", "Deriv-Demo", "Deriv-Server"),
+    BrokerPreset("XM", "XMGlobal-Demo", "XMGlobal-Real", "XMGlobal-MT5", "XMGlobal-MT5 2"),
+    BrokerPreset("FBS", "FBS-Demo", "FBS-Real", "FBS-Demo", "FBS-Real"),
+    BrokerPreset("Weltrade", "Weltrade-Demo", "Weltrade-Live", "Weltrade-Demo", "Weltrade-Live"),
+    BrokerPreset("Headway", "Headway-Demo", "Headway-Real", "Headway-Demo", "Headway-Real"),
+)
 
 @Composable
 fun AddBrokerAccountDialog(
@@ -77,6 +103,7 @@ fun AddBrokerAccountDialog(
     var showPassword by remember { mutableStateOf(false) }
     var requestedMode by remember { mutableStateOf(AccountMode.DEMO) }
     var realConfirmed by remember { mutableStateOf(false) }
+    var showAdvancedOptions by remember { mutableStateOf(false) }
     var lotSizeInput by remember { mutableStateOf("0.01") }
     var maxPositionsInput by remember { mutableStateOf("2") }
     var slMode by remember { mutableStateOf(StopLossMode.PIPS) }
@@ -90,7 +117,7 @@ fun AddBrokerAccountDialog(
         containerColor = colors.cardSurface,
         title = {
             Text(
-                text = "Connect MT4 / MT5 Broker",
+                text = "Quick Connect MT4 / MT5",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             )
         },
@@ -103,7 +130,7 @@ fun AddBrokerAccountDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Credentials are encrypted locally on-device with Android Keystore. Connection stays 'Awaiting EA Confirmation' until your MT4/MT5 EA sends a live heartbeat.",
+                    text = "No login needed. Pick MT4 or MT5, enter your broker server and account number, then attach the EA to confirm live connection.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                 )
@@ -127,7 +154,14 @@ fun AddBrokerAccountDialog(
                                     color = if (selected) colors.goldAccent else colors.cardBorder,
                                     shape = RoundedCornerShape(10.dp),
                                 )
-                                .clickable { platform = item }
+                                .clickable {
+                                    platform = item
+                                    QuickBrokerPresets.firstOrNull {
+                                        it.name.equals(brokerName.trim(), ignoreCase = true)
+                                    }?.let { preset ->
+                                        brokerServer = preset.serverFor(item, requestedMode)
+                                    }
+                                }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -140,10 +174,49 @@ fun AddBrokerAccountDialog(
                     }
                 }
 
+                // 1-tap quick broker presets
+                Text(
+                    text = "Quick Broker Presets",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuickBrokerPresets.forEach { preset ->
+                        val selected = brokerName.trim().equals(preset.name, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) colors.goldContainer else colors.elevatedSurface)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) colors.goldAccent else colors.cardBorder,
+                                    shape = RoundedCornerShape(8.dp),
+                                )
+                                .clickable {
+                                    brokerName = preset.name
+                                    brokerServer = preset.serverFor(platform, requestedMode)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = preset.name,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) colors.onGoldContainer else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = brokerName,
                     onValueChange = { brokerName = it },
-                    label = { Text("Broker Name (e.g. Exness, ICMarkets, Pepperstone)") },
+                    label = { Text("Broker Name") },
+                    placeholder = { Text("e.g. Exness, Deriv, ICMarkets") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -152,7 +225,8 @@ fun AddBrokerAccountDialog(
                 OutlinedTextField(
                     value = brokerServer,
                     onValueChange = { brokerServer = it },
-                    label = { Text("Broker Server (e.g. ICMarketsSC-Demo02)") },
+                    label = { Text("Broker Server") },
+                    placeholder = { Text("e.g. Exness-MT5Trial") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -162,37 +236,15 @@ fun AddBrokerAccountDialog(
                     value = accountLogin,
                     onValueChange = { accountLogin = it },
                     label = { Text("MT4 / MT5 Account Login") },
+                    placeholder = { Text("Account number") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_account_login_input"),
                 )
-                OutlinedTextField(
-                    value = brokerPassword,
-                    onValueChange = { brokerPassword = it },
-                    label = { Text("Trading Password (stored in Keystore)") },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = "Toggle password visibility",
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_broker_password_input"),
-                )
 
                 // DEMO vs REAL Mode
-                Text(
-                    text = "Account Execution Mode",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textMuted,
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -216,6 +268,11 @@ fun AddBrokerAccountDialog(
                                 .clickable {
                                     requestedMode = mode
                                     if (mode == AccountMode.DEMO) realConfirmed = false
+                                    QuickBrokerPresets.firstOrNull {
+                                        it.name.equals(brokerName.trim(), ignoreCase = true)
+                                    }?.let { preset ->
+                                        brokerServer = preset.serverFor(platform, mode)
+                                    }
                                 }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
@@ -246,74 +303,121 @@ fun AddBrokerAccountDialog(
                             modifier = Modifier.testTag("dialog_real_confirm_checkbox"),
                         )
                         Text(
-                            text = "I explicitly confirm LIVE REAL-MONEY execution on this broker account.",
+                            text = "I confirm LIVE REAL-MONEY execution on this broker account.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onBearishContainer,
                         )
                     }
                 }
 
+                // Optional Password & Risk collapsible section
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = lotSizeInput,
-                        onValueChange = { lotSizeInput = it },
-                        label = { Text("Lot Size") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dialog_lot_size_input"),
-                    )
-                    OutlinedTextField(
-                        value = maxPositionsInput,
-                        onValueChange = { maxPositionsInput = it },
-                        label = { Text("Max Open") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dialog_max_open_input"),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = slPipsInput,
-                        onValueChange = { slPipsInput = it },
-                        label = { Text("Stop Loss (pips)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dialog_sl_pips_input"),
-                    )
-                    OutlinedTextField(
-                        value = tpPipsInput,
-                        onValueChange = { tpPipsInput = it },
-                        label = { Text("Take Profit (pips)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dialog_tp_pips_input"),
-                    )
-                }
-
-                OutlinedTextField(
-                    value = bridgeUrlInput,
-                    onValueChange = { bridgeUrlInput = it },
-                    label = { Text("EA Cloud Bridge Endpoint URL") },
-                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("dialog_bridge_url_input"),
-                )
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.elevatedSurface)
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(10.dp))
+                        .clickable { showAdvancedOptions = !showAdvancedOptions }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("dialog_toggle_optional_settings"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Password & Risk Options (Optional)",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Icon(
+                        imageVector = if (showAdvancedOptions) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = "Toggle optional settings",
+                        tint = colors.textMuted,
+                    )
+                }
+
+                if (showAdvancedOptions) {
+                    OutlinedTextField(
+                        value = brokerPassword,
+                        onValueChange = { brokerPassword = it },
+                        label = { Text("Trading Password (Optional · Keystore)") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle password visibility",
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_broker_password_input"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = lotSizeInput,
+                            onValueChange = { lotSizeInput = it },
+                            label = { Text("Lot Size") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_lot_size_input"),
+                        )
+                        OutlinedTextField(
+                            value = maxPositionsInput,
+                            onValueChange = { maxPositionsInput = it },
+                            label = { Text("Max Open") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_max_open_input"),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = slPipsInput,
+                            onValueChange = { slPipsInput = it },
+                            label = { Text("Stop Loss (pips)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_sl_pips_input"),
+                        )
+                        OutlinedTextField(
+                            value = tpPipsInput,
+                            onValueChange = { tpPipsInput = it },
+                            label = { Text("Take Profit (pips)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dialog_tp_pips_input"),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = bridgeUrlInput,
+                        onValueChange = { bridgeUrlInput = it },
+                        label = { Text("EA Cloud Bridge URL") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_bridge_url_input"),
+                    )
+                }
 
                 validationError?.let { err ->
                     Text(
@@ -335,7 +439,6 @@ fun AddBrokerAccountDialog(
                         brokerName.isBlank() -> validationError = "Enter your broker name."
                         brokerServer.isBlank() -> validationError = "Enter your MT4/MT5 broker server."
                         accountLogin.isBlank() -> validationError = "Enter your MT4/MT5 account login."
-                        brokerPassword.isBlank() -> validationError = "Enter your broker password."
                         requestedMode == AccountMode.REAL && !realConfirmed ->
                             validationError = "Confirm REAL live-money mode before saving."
                         lot == null || lot !in 0.01..100.0 ->
@@ -378,7 +481,7 @@ fun AddBrokerAccountDialog(
                 ),
                 modifier = Modifier.testTag("dialog_create_account_submit"),
             ) {
-                Text("Save & Generate EA Token", fontWeight = FontWeight.Bold)
+                Text("Save & Connect", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -411,14 +514,14 @@ fun ReconnectAccountDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Re-authenticate login ${account.accountLogin} on ${account.brokerServer}. This rotates your EA pairing token.",
+                    text = "Rotate your EA pairing token for login ${account.accountLogin} on ${account.brokerServer}. Password is optional if already saved.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Broker Password") },
+                    label = { Text("Broker Password (Optional)") },
                     singleLine = true,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -437,8 +540,7 @@ fun ReconnectAccountDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (password.isNotBlank()) onConfirmReconnect(password) },
-                enabled = password.isNotBlank(),
+                onClick = { onConfirmReconnect(password) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = colors.goldAccent,
                     contentColor = colors.onGoldContainer,
@@ -557,6 +659,7 @@ fun EaSetupAndExportDialog(
     val context = LocalContext.current
     val colors = LocalMarketColors.current
     var copiedLabel by remember { mutableStateOf<String?>(null) }
+    val isLocalMode = userId == AutoTradeRepository.LOCAL_WORKSPACE_ID
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -589,7 +692,12 @@ fun EaSetupAndExportDialog(
                 )
                 CopyableCredentialRow(
                     label = "User ID (InpUserId)",
-                    value = userId,
+                    value = if (isLocalMode) {
+                        "Local Mode — tap Cloud in header to get remote User ID"
+                    } else {
+                        userId
+                    },
+                    canCopy = !isLocalMode,
                     testTag = "copy_user_id_button",
                     onCopied = { copiedLabel = "User ID copied" },
                 )

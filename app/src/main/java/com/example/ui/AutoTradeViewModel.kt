@@ -166,6 +166,19 @@ class AutoTradeViewModel(
     )
 
     init {
+        if (currentUserId != AutoTradeRepository.LOCAL_WORKSPACE_ID) {
+            viewModelScope.launch {
+                repository.syncLocalAccountsToCloudIfNeeded()
+                    .onSuccess { migrated ->
+                        if (migrated > 0) {
+                            localState.value = localState.value.copy(
+                                statusBannerMessage = "Synced $migrated local MT4/MT5 account(s) to Cloud Bridge.",
+                                statusIsError = false,
+                            )
+                        }
+                    }
+            }
+        }
         viewModelScope.launch {
             while (true) {
                 delay(5_000L)
@@ -189,7 +202,7 @@ class AutoTradeViewModel(
                         isSubmitting = false,
                         selectedAccountId = creds.accountId,
                         newlyCreatedCredentials = creds,
-                        statusBannerMessage = "Account saved. Attach the MT4/MT5 EA with your pairing token to confirm connection.",
+                        statusBannerMessage = "Account saved. Attach the MT4/MT5 EA to your terminal to confirm live connection.",
                         statusIsError = false,
                     )
                 }
@@ -208,9 +221,14 @@ class AutoTradeViewModel(
             localState.value = localState.value.copy(isSubmitting = true)
             repository.updateProtectionSettings(accountId, settings)
                 .onSuccess {
+                    val destination = if (currentUserId == AutoTradeRepository.LOCAL_WORKSPACE_ID) {
+                        "device"
+                    } else {
+                        "cloud"
+                    }
                     localState.value = localState.value.copy(
                         isSubmitting = false,
-                        statusBannerMessage = "Risk & trailing protection synced to cloud.",
+                        statusBannerMessage = "Risk & trailing protection saved to $destination.",
                         statusIsError = false,
                     )
                 }

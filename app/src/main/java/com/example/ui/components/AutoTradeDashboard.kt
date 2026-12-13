@@ -16,12 +16,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -74,6 +79,7 @@ import java.util.Locale
 @Composable
 fun AutoTradeDashboardSection(
     autoState: AutoTradeUiState,
+    isCloudSignedIn: Boolean,
     userEmail: String?,
     activeAsset: MarketAsset,
     activeTimeframe: Timeframe,
@@ -107,6 +113,8 @@ fun AutoTradeDashboardSection(
     var showEaSetupAccount by remember { mutableStateOf<TradingAccount?>(null) }
     var showReconnectAccount by remember { mutableStateOf<TradingAccount?>(null) }
     var showCloseAllConfirmAccount by remember { mutableStateOf<TradingAccount?>(null) }
+    var authFeedback by remember { mutableStateOf<String?>(null) }
+    var isSigningIn by remember { mutableStateOf(false) }
 
     val selectedAccount = autoState.selectedAccount
 
@@ -138,12 +146,19 @@ fun AutoTradeDashboardSection(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = userEmail ?: stringResource(R.string.auto_trade_subtitle),
+                        text = if (isCloudSignedIn) {
+                            "Cloud Sync · ${userEmail ?: "Google Connected"}"
+                        } else {
+                            stringResource(R.string.auto_trade_subtitle)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textMuted,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(
                         onClick = { showAddDialog = true },
                         modifier = Modifier.testTag("add_broker_account_icon_button"),
@@ -154,17 +169,60 @@ fun AutoTradeDashboardSection(
                             tint = colors.goldAccent,
                         )
                     }
-                    IconButton(
-                        onClick = { signOutFromCloud(credentialManager, scope) },
-                        modifier = Modifier.testTag("cloud_sign_out_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Logout,
-                            contentDescription = "Sign out of cloud auto-trading",
-                            tint = colors.textMuted,
-                        )
+                    if (isCloudSignedIn) {
+                        IconButton(
+                            onClick = { signOutFromCloud(credentialManager, scope) },
+                            modifier = Modifier.testTag("cloud_sign_out_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                contentDescription = "Sign out of cloud sync",
+                                tint = colors.textMuted,
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                isSigningIn = true
+                                authFeedback = null
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        isSigningIn = false
+                                        authFeedback = null
+                                    },
+                                    onAuthError = { msg ->
+                                        isSigningIn = false
+                                        authFeedback = msg
+                                    },
+                                    scope = scope,
+                                    onAuthCancelled = { isSigningIn = false },
+                                )
+                            },
+                            enabled = !isSigningIn,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("optional_cloud_sync_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudUpload,
+                                contentDescription = "Optional Cloud Sync",
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isSigningIn) "Syncing…" else "Cloud", maxLines = 1)
+                        }
                     }
                 }
+            }
+
+            authFeedback?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.bearish,
+                )
             }
 
             // Action / Error Banner
@@ -214,7 +272,7 @@ fun AutoTradeDashboardSection(
                 is FirestoreStreamState.Success -> {
                     if (accState.data.isEmpty()) {
                         Text(
-                            text = "No MT4/MT5 accounts linked yet. Add a DEMO or REAL broker account to generate your EA token and install SniperEntry_MT4.mq4 or SniperEntry_MT5.mq5.",
+                            text = "Connect your MT4 or MT5 account in seconds — no login required. Pick your broker, enter your account number, and attach the EA.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                         )
@@ -232,7 +290,40 @@ fun AutoTradeDashboardSection(
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.label_add_broker_account), fontWeight = FontWeight.Bold)
+                            Text("Connect MT4 / MT5 (No Login)", fontWeight = FontWeight.Bold)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    copyAssetToClipboard(context, "SniperEntry_MT4.mq4", "ea/SniperEntry_MT4.mq4")
+                                    authFeedback = "Copied SniperEntry_MT4.mq4 to clipboard"
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quick_copy_mt4_button"),
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy MT4 EA", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    copyAssetToClipboard(context, "SniperEntry_MT5.mq5", "ea/SniperEntry_MT5.mq5")
+                                    authFeedback = "Copied SniperEntry_MT5.mq5 to clipboard"
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("quick_copy_mt5_button"),
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy MT5 EA", maxLines = 1)
+                            }
                         }
                     } else {
                         Row(
@@ -330,9 +421,14 @@ fun AutoTradeDashboardSection(
                 }
 
                 if (eaStatus != EaConnectionStatus.CONNECTED) {
+                    val hint = selectedAccount.eaErrorMessage
+                        ?: if (!isCloudSignedIn) {
+                            "Saved on this device (No Login Mode). Broker stays 'Awaiting EA Confirmation' until the ${selectedAccount.platform} EA connects via Cloud Sync."
+                        } else {
+                            "Broker is not reported as connected until the ${selectedAccount.platform} Expert Advisor authenticates and confirms via live heartbeat."
+                        }
                     Text(
-                        text = selectedAccount.eaErrorMessage
-                            ?: "Broker is not reported as connected until the ${selectedAccount.platform} Expert Advisor authenticates and confirms via live heartbeat.",
+                        text = hint,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.neutral,
                     )
@@ -678,4 +774,12 @@ private fun TelemetryCell(
             maxLines = 1,
         )
     }
+}
+
+private fun copyAssetToClipboard(context: Context, label: String, assetPath: String) {
+    val code = runCatching {
+        context.assets.open(assetPath).bufferedReader().use { it.readText() }
+    }.getOrElse { "// Failed to load $label" }
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, code))
 }

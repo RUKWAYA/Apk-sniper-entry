@@ -180,12 +180,16 @@ interface GoldCacheDao {
         SpotQuoteEntity::class,
         DailyHistoryEntity::class,
         HistoryMetaEntity::class,
+        LocalTradingAccountEntity::class,
+        LocalTradeSignalEntity::class,
+        LocalEaCommandEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class GoldCacheDatabase : RoomDatabase() {
     abstract fun goldCacheDao(): GoldCacheDao
+    abstract fun autoTradeLocalDao(): AutoTradeLocalDao
 
     companion object {
         @Volatile
