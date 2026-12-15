@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -53,7 +54,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.example.ui.theme.LocalMarketColors
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -103,9 +103,11 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
+        Log.w(
+            "Auth",
+            "Google Sign-In configuration missing: default_web_client_id not found (ensure app/google-services.json is configured)",
+        )
         onUnauthenticated()
         return
     }
@@ -150,10 +152,8 @@ fun onGoogleSignInClicked(
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+    val clientId = resolveDefaultWebClientId(context) ?: run {
+        onAuthError("Google Sign-In configuration missing: default_web_client_id not found. Ensure app/google-services.json is configured with a Web OAuth client.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -459,3 +459,16 @@ private fun shareEaText(context: Context, fileName: String, content: String): Bo
         context.startActivity(Intent.createChooser(sendIntent, "Export $fileName"))
         true
     }.getOrDefault(false)
+
+@SuppressLint("DiscouragedApi")
+private fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName,
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).trim() }
+        .getOrNull()
+        ?.takeIf { it.isNotEmpty() }
+}
