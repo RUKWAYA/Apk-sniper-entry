@@ -11,6 +11,6 @@
     "firebase-functions": "^6.0.0"
   },
   "scripts": {
-    "test": "node --test bridge.test.js"
+    "test": "node --test bridge.test.js ipn.test.js"
   }
 }

@@ -270,7 +270,7 @@ fun AutoTradeDashboardSection(
                 is FirestoreStreamState.Success -> {
                     if (accState.data.isEmpty()) {
                         Text(
-                            text = "Connect your MT4 or MT5 account in seconds — no login required. Pick your broker, enter your account number, and attach the EA.",
+                            text = "Connect your MT4 or MT5 broker account, pick your server, enter your account number, and attach the EA.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textMuted,
                         )
@@ -288,7 +288,7 @@ fun AutoTradeDashboardSection(
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Connect MT4 / MT5 (No Login)", fontWeight = FontWeight.Bold)
+                            Text("Connect MT4 / MT5", fontWeight = FontWeight.Bold)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -420,11 +420,7 @@ fun AutoTradeDashboardSection(
 
                 if (eaStatus != EaConnectionStatus.CONNECTED) {
                     val hint = selectedAccount.eaErrorMessage
-                        ?: if (!isCloudSignedIn) {
-                            "Saved on this device (No Login Mode). Broker stays 'Awaiting EA Confirmation' until the ${selectedAccount.platform} EA connects via Cloud Sync."
-                        } else {
-                            "Broker is not reported as connected until the ${selectedAccount.platform} Expert Advisor authenticates and confirms via live heartbeat."
-                        }
+                        ?: "Broker stays 'Awaiting EA Confirmation' until the ${selectedAccount.platform} Expert Advisor authenticates and confirms via live heartbeat."
                     Text(
                         text = hint,
                         style = MaterialTheme.typography.bodySmall,

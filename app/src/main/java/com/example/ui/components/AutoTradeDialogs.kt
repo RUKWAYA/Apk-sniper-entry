@@ -132,7 +132,7 @@ fun AddBrokerAccountDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "No login needed. Pick MT4 or MT5, enter your broker server and account number, then attach the EA to confirm live connection.",
+                    text = "Pick MT4 or MT5, enter your broker server and account number, then attach the EA to confirm live connection.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textMuted,
                 )

@@ -399,4 +399,77 @@ class GoldMarketDomainTest {
         assertEquals(200.0, gbpJpyRisk.potentialProfitUsd!!, 0.01)
         assertEquals(RiskWarning.NONE, gbpJpyRisk.warning)
     }
+
+    @Test
+    fun subscription_sevenDayTrialAdminDayAdjustmentsAndAccessGateWorkCorrectly() {
+        val now = 1_800_000_000_000L
+        val sevenDayExpiry = now + com.example.domain.model.AdminConfig.TRIAL_DURATION_MILLIS
+
+        val trialSub = com.example.domain.model.UserSubscription(
+            id = "u1",
+            userId = "u1",
+            status = com.example.domain.model.SubscriptionStatus.TRIAL.name,
+            trialDaysGranted = 7,
+            trialStartedAtMillis = now,
+            expiresAtMillis = sevenDayExpiry,
+            blockedByAdmin = false,
+        )
+        assertEquals(true, trialSub.hasActiveAccess(now + 1_000L))
+        assertEquals(7, trialSub.remainingDaysCeil(now + 1_000L))
+        assertEquals(com.example.domain.model.SubscriptionStatus.TRIAL, trialSub.effectiveStatus(now + 1_000L))
+
+        // After 7 days -> EXPIRED and blocked from signals
+        val afterSevenDays = sevenDayExpiry + 1_000L
+        assertEquals(false, trialSub.hasActiveAccess(afterSevenDays))
+        assertEquals(com.example.domain.model.SubscriptionStatus.EXPIRED, trialSub.effectiveStatus(afterSevenDays))
+        assertEquals("Expired", trialSub.formatCountdown(afterSevenDays))
+
+        // Admin adds +30 days to an expired user -> starts from now, +30 days
+        val extendedExpiry = com.example.domain.model.UserSubscription.computeAdjustedExpiry(
+            currentExpiresAtMillis = sevenDayExpiry,
+            deltaDays = 30,
+            nowMillis = afterSevenDays,
+        )
+        assertEquals(afterSevenDays + 30L * com.example.domain.model.AdminConfig.DAY_MILLIS, extendedExpiry)
+        val activeSub = trialSub.copy(
+            status = com.example.domain.model.SubscriptionStatus.ACTIVE.name,
+            expiresAtMillis = extendedExpiry,
+        )
+        assertEquals(true, activeSub.hasActiveAccess(afterSevenDays))
+        assertEquals(30, activeSub.remainingDaysCeil(afterSevenDays + 1L))
+
+        // Admin reduces -35 days -> expires immediately
+        val reducedExpiry = com.example.domain.model.UserSubscription.computeAdjustedExpiry(
+            currentExpiresAtMillis = extendedExpiry,
+            deltaDays = -35,
+            nowMillis = afterSevenDays,
+        )
+        val reducedSub = activeSub.copy(expiresAtMillis = reducedExpiry)
+        assertEquals(false, reducedSub.hasActiveAccess(afterSevenDays))
+        assertEquals(com.example.domain.model.SubscriptionStatus.EXPIRED, reducedSub.effectiveStatus(afterSevenDays))
+
+        // Admin suspends user even with days left -> SUSPENDED
+        val suspendedSub = activeSub.copy(blockedByAdmin = true)
+        assertEquals(false, suspendedSub.hasActiveAccess(afterSevenDays))
+        assertEquals(com.example.domain.model.SubscriptionStatus.SUSPENDED, suspendedSub.effectiveStatus(afterSevenDays))
+
+        val paidOrder = com.example.domain.model.NowPaymentOrder(paymentStatus = "finished")
+        assertEquals(true, paidOrder.checkConfirmedOrFinished())
+        assertEquals(false, paidOrder.checkTerminalFailure())
+
+        // Verify subscription pricing tiers ($20/month, $40 for 2 months)
+        val pkg1m = com.example.domain.model.SubscriptionPackage.PRO_30D
+        val pkg2m = com.example.domain.model.SubscriptionPackage.PRO_60D
+        val pkg3m = com.example.domain.model.SubscriptionPackage.PRO_90D
+        val pkg12m = com.example.domain.model.SubscriptionPackage.VIP_365D
+        assertEquals(30, pkg1m.durationDays)
+        assertEquals(20.0, pkg1m.priceUsd, 0.001)
+        assertEquals(60, pkg2m.durationDays)
+        assertEquals(40.0, pkg2m.priceUsd, 0.001)
+        assertEquals(90, pkg3m.durationDays)
+        assertEquals(60.0, pkg3m.priceUsd, 0.001)
+        assertEquals(365, pkg12m.durationDays)
+        assertEquals(240.0, pkg12m.priceUsd, 0.001)
+        assertEquals(pkg2m, com.example.domain.model.SubscriptionPackage.fromId("PRO_60D"))
+    }
 }

@@ -382,7 +382,9 @@ class AutoTradeViewModel(
         referencePrice: Double?,
         atr14: Double?,
         accounts: List<TradingAccount>,
+        isSubscriptionActive: Boolean = true,
     ) {
+        if (!isSubscriptionActive) return
         val hasEligibleAccount = accounts.any { it.isSignalFlowEligible() }
         if (!hasEligibleAccount) return
 
@@ -431,7 +433,15 @@ class AutoTradeViewModel(
         consensus: MultiTimeframeConsensus,
         referencePrice: Double,
         atr14: Double?,
+        isSubscriptionActive: Boolean = true,
     ) {
+        if (!isSubscriptionActive) {
+            localState.value = localState.value.copy(
+                statusBannerMessage = "Subscription expired or suspended. Renew via NOWPayments or contact Admin in Live Chat.",
+                statusIsError = true,
+            )
+            return
+        }
         val aligned = consensus.alignedDirection
         val ts = consensus.latestBarTimestampSec
         if (aligned == null || ts == null || ts <= 0L) {

@@ -27,6 +27,14 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true &&
+         request.auth.token.email == 'forexdoublesniper@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
@@ -105,7 +113,7 @@ service cloud.firestore {
     function isValidTradeSignal(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.signalKey is string && data.signalKey.size() >= 6 && data.signalKey.size() <= 128 &&
-             data.asset in ['XAU', 'BTC'] &&
+             data.asset in ['XAU', 'BTC', 'GBPUSD', 'GBPJPY', 'EURUSD'] &&
              data.symbolHint is string && data.symbolHint.size() >= 3 && data.symbolHint.size() <= 24 &&
              data.timeframe is string && data.timeframe.size() >= 2 && data.timeframe.size() <= 8 &&
              data.direction in ['BUY', 'SELL'] &&
@@ -169,6 +177,71 @@ service cloud.firestore {
              data.commandType in ['CLOSE_ALL', 'DISCONNECT', 'RECONNECT', 'PAUSE_AUTO'] &&
              data.status in ['PENDING', 'ACKED', 'FAILED'] &&
              isOptionalString(data, 'resultMessage', 240) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSubscription(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.email is string && data.email.size() <= 120 &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 60 &&
+             data.status in ['TRIAL', 'ACTIVE', 'EXPIRED', 'SUSPENDED'] &&
+             data.trialDaysGranted is int && data.trialDaysGranted >= 0 && data.trialDaysGranted <= 3650 &&
+             data.trialStartedAtMillis is int && data.trialStartedAtMillis > 0 &&
+             data.expiresAtMillis is int && data.expiresAtMillis >= 0 &&
+             data.blockedByAdmin is bool &&
+             isOptionalString(data, 'phoneNumber', 40) &&
+             isOptionalString(data, 'preferredPair', 24) &&
+             (!('termsAccepted' in data) || data.termsAccepted == null || data.termsAccepted is bool) &&
+             isOptionalString(data, 'adminNote', 240) &&
+             isOptionalString(data, 'lastUpdatedByAdminEmail', 120) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatThread(data, threadId) {
+      return data.userId is string && data.userId == threadId &&
+             data.userEmail is string && data.userEmail.size() <= 120 &&
+             data.userName is string && data.userName.size() <= 80 &&
+             data.lastMessageText is string && data.lastMessageText.size() >= 1 && data.lastMessageText.size() <= 500 &&
+             data.lastSenderRole in ['USER', 'ADMIN', 'SYSTEM'] &&
+             data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
+             data.unreadByAdmin is int && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 100000 &&
+             data.unreadByUser is int && data.unreadByUser >= 0 && data.unreadByUser <= 100000 &&
+             data.chatLocked is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidChatMessage(data, threadId) {
+      return data.threadId is string && data.threadId == threadId &&
+             data.senderId is string && data.senderId == request.auth.uid &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.senderRole in ['USER', 'ADMIN', 'SYSTEM'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             isOptionalString(data, 'systemControlTag', 60) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidNowPayment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userEmail is string && data.userEmail.size() <= 120 &&
+             data.packageId in ['PRO_30D', 'PRO_60D', 'PRO_90D', 'VIP_365D'] &&
+             data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 60 &&
+             data.packageDays is int && data.packageDays in [30, 60, 90, 365] &&
+             data.priceUsd is number && data.priceUsd > 0 && data.priceUsd <= 10000 &&
+             data.payCurrency is string && data.payCurrency.size() >= 2 && data.payCurrency.size() <= 20 &&
+             data.payAmount is number && data.payAmount >= 0 &&
+             data.payAddress is string && data.payAddress.size() >= 4 && data.payAddress.size() <= 200 &&
+             isOptionalString(data, 'invoiceUrl', 300) &&
+             data.orderId is string && data.orderId.size() >= 4 && data.orderId.size() <= 128 &&
+             data.nowPaymentId is string && data.nowPaymentId.size() >= 1 && data.nowPaymentId.size() <= 64 &&
+             data.paymentStatus in [
+               'waiting', 'confirming', 'confirmed', 'sending',
+               'partially_paid', 'finished', 'failed', 'refunded', 'expired'
+             ] &&
+             data.creditedByAdmin is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -333,6 +406,212 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resultMessage', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /subscriptions/{userId} {
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
+
+      // Owner can only initialize their own server-bounded 7-day trial; Admin can grant custom plans directly
+      allow create: if isValidId(userId) &&
+                       isValidSubscription(incoming(), userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'email', 'displayName', 'planName', 'status',
+                         'trialDaysGranted', 'trialStartedAtMillis', 'expiresAtMillis',
+                         'blockedByAdmin', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'planName', 'status',
+                         'trialDaysGranted', 'trialStartedAtMillis', 'expiresAtMillis',
+                         'blockedByAdmin', 'phoneNumber', 'preferredPair', 'termsAccepted',
+                         'adminNote', 'lastUpdatedByAdminEmail', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().status == 'TRIAL' &&
+                           incoming().trialDaysGranted == 7 &&
+                           incoming().blockedByAdmin == false &&
+                           incoming().expiresAtMillis >= request.time.toMillis() - 60000 &&
+                           incoming().expiresAtMillis <= request.time.toMillis() + 604920000
+                         )
+                       );
+
+      allow update: if isValidId(userId) &&
+                       isValidSubscription(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().trialStartedAtMillis == existing().trialStartedAtMillis &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'displayName', 'planName', 'status',
+                         'trialDaysGranted', 'trialStartedAtMillis', 'expiresAtMillis',
+                         'blockedByAdmin', 'phoneNumber', 'preferredPair', 'termsAccepted',
+                         'adminNote', 'lastUpdatedByAdminEmail', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           incoming().blockedByAdmin == existing().blockedByAdmin &&
+                           incoming().expiresAtMillis == existing().expiresAtMillis &&
+                           incoming().trialDaysGranted == existing().trialDaysGranted &&
+                           (
+                             incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'phoneNumber', 'preferredPair', 'updatedAt']) ||
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                               incoming().status == 'EXPIRED' &&
+                               request.time.toMillis() >= existing().expiresAtMillis
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /chatThreads/{threadId} {
+      allow get: if (isOwner(threadId) || isAdmin()) && isValidId(threadId);
+      allow list: if isAdmin();
+
+      allow create: if isValidId(threadId) &&
+                       isValidChatThread(incoming(), threadId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'userEmail', 'userName', 'lastMessageText',
+                         'lastSenderRole', 'lastMessageAt', 'unreadByAdmin',
+                         'unreadByUser', 'chatLocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userEmail', 'userName', 'lastMessageText',
+                         'lastSenderRole', 'lastMessageAt', 'unreadByAdmin',
+                         'unreadByUser', 'chatLocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(threadId) &&
+                           incoming().lastSenderRole == 'USER' &&
+                           incoming().chatLocked == false &&
+                           incoming().unreadByUser == 0
+                         )
+                       );
+
+      allow update: if isValidId(threadId) &&
+                       isValidChatThread(incoming(), threadId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userEmail', 'userName', 'lastMessageText',
+                         'lastSenderRole', 'lastMessageAt', 'unreadByAdmin',
+                         'unreadByUser', 'chatLocked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(threadId) &&
+                           (
+                             (
+                               existing().chatLocked == false &&
+                               incoming().chatLocked == false &&
+                               incoming().lastSenderRole == 'USER' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'lastMessageText', 'lastSenderRole', 'lastMessageAt',
+                                 'unreadByAdmin', 'userEmail', 'userName', 'updatedAt'
+                               ])
+                             ) ||
+                             (
+                               incoming().unreadByUser == 0 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['unreadByUser', 'updatedAt'])
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(threadId);
+    }
+
+    match /chatThreads/{threadId}/messages/{messageId} {
+      allow get: if (isOwner(threadId) || isAdmin()) && isValidId(threadId) && isValidId(messageId);
+      allow list: if (isOwner(threadId) || isAdmin()) && isValidId(threadId);
+
+      allow create: if isValidId(threadId) &&
+                       isValidId(messageId) &&
+                       isValidChatMessage(incoming(), threadId) &&
+                       incoming().keys().hasAll([
+                         'threadId', 'senderId', 'senderName', 'senderRole', 'text', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'threadId', 'senderId', 'senderName', 'senderRole',
+                         'text', 'systemControlTag', 'createdAt'
+                       ]) &&
+                       existsAfter(/databases/$(database)/documents/chatThreads/$(threadId)) &&
+                       (
+                         (isAdmin() && incoming().senderRole in ['ADMIN', 'SYSTEM']) ||
+                         (
+                           isOwner(threadId) &&
+                           incoming().senderRole == 'USER' &&
+                           !('systemControlTag' in incoming() && incoming().systemControlTag != null) &&
+                           getAfter(/databases/$(database)/documents/chatThreads/$(threadId)).data.chatLocked == false
+                         )
+                       );
+
+      allow update, delete: if isAdmin() && isValidId(threadId) && isValidId(messageId);
+    }
+
+    match /nowPayments/{paymentId} {
+      allow get: if isValidId(paymentId) &&
+                    (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if (isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+
+      allow create: if isValidId(paymentId) &&
+                       isSignedIn() &&
+                       isValidNowPayment(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().creditedByAdmin == false &&
+                       incoming().paymentStatus in ['waiting', 'confirming'] &&
+                       incoming().keys().hasAll([
+                         'userId', 'userEmail', 'packageId', 'packageName', 'packageDays',
+                         'priceUsd', 'payCurrency', 'payAmount', 'payAddress', 'orderId',
+                         'nowPaymentId', 'paymentStatus', 'creditedByAdmin', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'userEmail', 'packageId', 'packageName', 'packageDays',
+                         'priceUsd', 'payCurrency', 'payAmount', 'payAddress', 'invoiceUrl',
+                         'orderId', 'nowPaymentId', 'paymentStatus', 'creditedByAdmin',
+                         'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isValidId(paymentId) &&
+                       isValidNowPayment(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().packageId == existing().packageId &&
+                       incoming().packageDays == existing().packageDays &&
+                       incoming().priceUsd == existing().priceUsd &&
+                       incoming().nowPaymentId == existing().nowPaymentId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'paymentStatus', 'creditedByAdmin', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           isSignedIn() &&
+                           existing().userId == request.auth.uid &&
+                           incoming().creditedByAdmin == existing().creditedByAdmin &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'paymentStatus', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isAdmin() && isValidId(paymentId);
     }
   }
 }

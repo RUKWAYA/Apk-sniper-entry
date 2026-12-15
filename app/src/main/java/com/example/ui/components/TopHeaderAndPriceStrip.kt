@@ -30,8 +30,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,8 +77,10 @@ import com.example.domain.model.MarketAsset
 import com.example.domain.model.PerformancePeriod
 import com.example.domain.model.PriceFlashDirection
 import com.example.domain.model.SpotQuote
+import com.example.domain.model.SubscriptionStatus
 import com.example.domain.model.Timeframe
 import com.example.ui.GoldMarketUiState
+import com.example.ui.SubscriptionChatUiState
 import com.example.ui.theme.LocalMarketColors
 import com.example.ui.theme.MarketTextStyles
 import com.example.util.MarketFormatters
@@ -237,6 +242,144 @@ fun TerminalTopBar(
                     },
                     contentDescription = stringResource(R.string.cd_toggle_theme),
                     tint = colors.goldAccent,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SubscriptionSupportBar(
+    subState: SubscriptionChatUiState,
+    onOpenSubscription: () -> Unit,
+    onOpenLiveChat: () -> Unit,
+    onOpenAdminConsole: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMarketColors.current
+    val sub = subState.mySubscription
+    val effStatus = sub?.effectiveStatus(subState.nowMillis) ?: SubscriptionStatus.TRIAL
+    val planTint = when {
+        subState.isAdmin -> colors.goldAccent
+        effStatus == SubscriptionStatus.TRIAL || effStatus == SubscriptionStatus.ACTIVE -> colors.bullish
+        else -> colors.bearish
+    }
+    val planLabel = when {
+        subState.isAdmin -> "Admin Mode"
+        sub == null -> stringResource(R.string.label_subscription_trial)
+        effStatus == SubscriptionStatus.TRIAL -> "Trial · ${sub.formatCountdown(subState.nowMillis)}"
+        effStatus == SubscriptionStatus.ACTIVE -> "Pro · ${sub.formatCountdown(subState.nowMillis)}"
+        effStatus == SubscriptionStatus.SUSPENDED -> "Suspended"
+        else -> "Expired · Renew"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("open_subscription_button")
+                .clip(RoundedCornerShape(10.dp))
+                .background(planTint.copy(alpha = 0.13f))
+                .border(1.dp, planTint.copy(alpha = 0.42f), RoundedCornerShape(10.dp))
+                .clickable(onClick = onOpenSubscription)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.WorkspacePremium,
+                contentDescription = stringResource(R.string.cd_open_subscription),
+                tint = planTint,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = planLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = planTint,
+                maxLines = 1,
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("open_live_chat_button")
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.cardSurface)
+                .border(
+                    1.dp,
+                    if (subState.unreadUserChatCount > 0) colors.goldAccent else colors.cardBorder,
+                    RoundedCornerShape(10.dp),
+                )
+                .clickable(onClick = onOpenLiveChat)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Chat,
+                contentDescription = stringResource(R.string.cd_open_live_chat),
+                tint = colors.goldAccent,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.label_live_chat),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            if (!subState.isAdmin && subState.unreadUserChatCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.goldAccent)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = subState.unreadUserChatCount.toString(),
+                        style = MarketTextStyles.monoSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.onGoldContainer,
+                    )
+                }
+            }
+        }
+
+        if (subState.isAdmin) {
+            val pendingActions = subState.unreadUserChatCount + subState.allNowPayments.count { !it.creditedByAdmin }
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_admin_console_button")
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.goldContainer)
+                    .border(1.dp, colors.goldAccent, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenAdminConsole)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AdminPanelSettings,
+                    contentDescription = stringResource(R.string.cd_open_admin_console),
+                    tint = colors.onGoldContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = if (pendingActions > 0) {
+                        "${stringResource(R.string.label_admin_console)} ($pendingActions)"
+                    } else {
+                        stringResource(R.string.label_admin_console)
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = colors.onGoldContainer,
+                    maxLines = 1,
                 )
             }
         }

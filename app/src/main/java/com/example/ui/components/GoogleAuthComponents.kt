@@ -209,6 +209,7 @@ fun GoogleSignInButton(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    buttonText: String = "Sign in with Google",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -253,7 +254,7 @@ fun GoogleSignInButton(
             Spacer(modifier = Modifier.width(8.dp))
             Text("Signing in…", fontWeight = FontWeight.Bold)
         } else {
-            Text("Sign in with Google", fontWeight = FontWeight.Bold)
+            Text(buttonText, fontWeight = FontWeight.Bold)
         }
     }
 }

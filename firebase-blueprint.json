@@ -114,7 +114,7 @@
       "properties": {
         "userId": { "type": "string" },
         "signalKey": { "type": "string" },
-        "asset": { "type": "string", "enum": ["XAU", "BTC"] },
+        "asset": { "type": "string", "enum": ["XAU", "BTC", "GBPUSD", "GBPJPY", "EURUSD"] },
         "symbolHint": { "type": "string" },
         "timeframe": { "type": "string" },
         "direction": { "type": "string", "enum": ["BUY", "SELL"] },
@@ -245,6 +245,138 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "accountId", "commandType", "status", "createdAt", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized platform administrator registry.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Server-anchored 7-day trial and admin-controlled subscription state for a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "planName": { "type": "string" },
+        "status": { "type": "string", "enum": ["TRIAL", "ACTIVE", "EXPIRED", "SUSPENDED"] },
+        "trialDaysGranted": { "type": "integer" },
+        "trialStartedAtMillis": { "type": "integer" },
+        "expiresAtMillis": { "type": "integer" },
+        "blockedByAdmin": { "type": "boolean" },
+        "phoneNumber": { "type": "string" },
+        "preferredPair": { "type": "string" },
+        "termsAccepted": { "type": "boolean" },
+        "adminNote": { "type": "string" },
+        "lastUpdatedByAdminEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "email",
+        "displayName",
+        "planName",
+        "status",
+        "trialDaysGranted",
+        "trialStartedAtMillis",
+        "expiresAtMillis",
+        "blockedByAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportChatThread": {
+      "title": "SupportChatThread",
+      "description": "Per-user live support chat metadata between trader and Admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderRole": { "type": "string", "enum": ["USER", "ADMIN", "SYSTEM"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadByAdmin": { "type": "integer" },
+        "unreadByUser": { "type": "integer" },
+        "chatLocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "userName",
+        "lastMessageText",
+        "lastSenderRole",
+        "lastMessageAt",
+        "unreadByAdmin",
+        "unreadByUser",
+        "chatLocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportChatMessage": {
+      "title": "SupportChatMessage",
+      "description": "Individual message or admin subscription control timeline entry inside a live chat thread.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["USER", "ADMIN", "SYSTEM"] },
+        "text": { "type": "string" },
+        "systemControlTag": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "NowPaymentOrder": {
+      "title": "NowPaymentOrder",
+      "description": "NOWPayments crypto subscription invoice created by the user and verified before crediting days.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "packageId": { "type": "string", "enum": ["PRO_30D", "PRO_60D", "PRO_90D", "VIP_365D"] },
+        "packageName": { "type": "string" },
+        "packageDays": { "type": "integer" },
+        "priceUsd": { "type": "number" },
+        "payCurrency": { "type": "string" },
+        "payAmount": { "type": "number" },
+        "payAddress": { "type": "string" },
+        "invoiceUrl": { "type": "string" },
+        "orderId": { "type": "string" },
+        "nowPaymentId": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "creditedByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "userEmail",
+        "packageId",
+        "packageName",
+        "packageDays",
+        "priceUsd",
+        "payCurrency",
+        "payAmount",
+        "payAddress",
+        "orderId",
+        "nowPaymentId",
+        "paymentStatus",
+        "creditedByAdmin",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -267,6 +399,26 @@
     "/users/{userId}/eaCommands/{commandId}": {
       "schema": { "$ref": "#/entities/EaCommand" },
       "description": "Remote emergency close-all and EA lifecycle commands."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin UID registry."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSubscription" },
+      "description": "User 7-day trial and admin-controlled subscription state."
+    },
+    "/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/SupportChatThread" },
+      "description": "Live support chat thread metadata keyed by user UID."
+    },
+    "/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportChatMessage" },
+      "description": "Messages and admin subscription control events in a user chat thread."
+    },
+    "/nowPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/NowPaymentOrder" },
+      "description": "NOWPayments crypto subscription orders."
     }
   }
 }

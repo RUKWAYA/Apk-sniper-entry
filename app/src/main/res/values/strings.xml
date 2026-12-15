@@ -59,7 +59,7 @@
 
     <!-- Auto Trading & MT4/MT5 -->
     <string name="section_auto_trade">MT4 &amp; MT5 Auto Trading</string>
-    <string name="auto_trade_subtitle">No Login Mode · Saved on this device</string>
+    <string name="auto_trade_subtitle">Cloud Account · Synced to your registered profile</string>
     <string name="label_add_broker_account">Connect MT4 / MT5</string>
     <string name="label_emergency_close_all">EMERGENCY CLOSE ALL</string>
     <string name="label_queue_signal_ea">Queue Live Signal to EA</string>
@@ -176,4 +176,36 @@
     <string name="risk_warning_margin">Required margin (%1$s) exceeds your %2$s balance at %3$dx leverage. Raise leverage or widen SL.</string>
     <string name="risk_warning_direction">For %1$s, Stop Loss must be %2$s Entry and Take Profit %3$s Entry.</string>
     <string name="risk_prompt_enter_sl">Select an SL preset or enter your Stop Loss price to compute your exact lot size.</string>
+
+    <!-- Subscriptions, NOWPayments, Live Support Chat & Admin -->
+    <string name="label_subscription_trial">7-Day Trial</string>
+    <string name="label_live_chat">Live Chat</string>
+    <string name="label_admin_console">Admin</string>
+    <string name="title_subscription_plans">Subscription &amp; 7-Day Trial</string>
+    <string name="title_nowpayments_checkout">NOWPayments Crypto Checkout</string>
+    <string name="title_live_support_chat">Live Support Chat</string>
+    <string name="title_admin_console">Admin User &amp; Subscription Console</string>
+    <string name="cd_open_subscription">Open subscription plan and NOWPayments checkout</string>
+    <string name="cd_open_live_chat">Open live support chat with Admin</string>
+    <string name="cd_open_admin_console">Open admin user control console</string>
+    <string name="cd_close_sheet">Close panel</string>
+    <string name="cd_send_chat_message">Send message</string>
+    <string name="cd_copy_address">Copy crypto deposit address</string>
+    <string name="msg_trial_expired_gate">Your 7-day trial or subscription has ended. Renew via NOWPayments ($20/month or $40 for 2 months) or message Admin in Live Chat to extend days.</string>
+    <string name="msg_account_suspended_gate">Your account access was suspended by Admin. Message Admin in Live Chat for assistance.</string>
+    <string name="title_register_to_access">Register to Access Sniper Entry</string>
+    <string name="subtitle_register_to_access">Every trader must register with Google before accessing live charts, 4-TF signals, risk sizing, or MT4/MT5 auto-trading.</string>
+    <string name="cta_register_with_google">Register / Sign In with Google</string>
+    <string name="title_complete_registration">Complete Trader Registration</string>
+    <string name="cta_complete_registration">Complete Registration &amp; Start 7-Day Trial</string>
+    <string name="label_test_payment_connection">Test Payment &amp; IPN Connection</string>
+    <string name="cd_services_locked_padlock">Trading services locked behind padlock until subscription payment</string>
+    <string name="title_select_subscription_package">Select Subscription Package ($20/mo · $40/2-mo)</string>
+    <string name="title_admin_login_card">Admin Access Login</string>
+    <string name="subtitle_admin_login_card">Authorized administrators sign in with their verified Google account to open the Admin Console.</string>
+    <string name="cta_admin_google_login">Admin Sign In with Google</string>
+    <string name="tab_register_new">Register</string>
+    <string name="tab_sign_in_existing">Sign In / Admin</string>
+    <string name="cta_submit_register_form">Register &amp; Start 7-Day Trial</string>
 </resources>
+

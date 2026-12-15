@@ -286,3 +286,166 @@ exports.eaBridge = onRequest({ cors: false }, async (req, res) => {
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
+const {
+  ALLOWED_IPN_STATUSES,
+  verifyNowPaymentsIpnSignature,
+  isCreditableNowPaymentsStatus,
+  computeExtendedExpiryMillis,
+} = require("./ipnCore");
+
+exports.nowPaymentsIpn = onRequest(
+  { cors: false, secrets: ["NOWPAYMENTS_IPN_SECRET"] },
+  async (req, res) => {
+    if (req.method !== "POST") {
+      res.status(405).json({ error: "Method Not Allowed" });
+      return;
+    }
+
+    const ipnSecret = (process.env.NOWPAYMENTS_IPN_SECRET || "").trim();
+    if (!ipnSecret) {
+      console.error("NOWPAYMENTS_IPN_SECRET is not configured on Firebase Functions");
+      res.status(500).json({ error: "IPN secret not configured" });
+      return;
+    }
+
+    const sigHeader = req.get("x-nowpayments-sig") || "";
+    const payload = req.body && typeof req.body === "object" ? req.body : null;
+    if (!payload || !verifyNowPaymentsIpnSignature(payload, sigHeader, ipnSecret)) {
+      res.status(403).json({ error: "Invalid IPN signature" });
+      return;
+    }
+
+    const paymentIdRaw = payload.payment_id;
+    const paymentId = paymentIdRaw !== undefined && paymentIdRaw !== null
+      ? String(paymentIdRaw).trim()
+      : "";
+    if (!isValidId(paymentId)) {
+      res.status(400).json({ error: "Invalid payment_id" });
+      return;
+    }
+
+    const rawStatus = typeof payload.payment_status === "string"
+      ? payload.payment_status.trim().toLowerCase()
+      : "waiting";
+    const paymentStatus = ALLOWED_IPN_STATUSES.has(rawStatus) ? rawStatus : "waiting";
+
+    const docId = `np_${paymentId}`;
+    const payRef = db.collection("nowPayments").doc(docId);
+
+    try {
+      const outcome = await db.runTransaction(async (tx) => {
+        const paySnap = await tx.get(payRef);
+        if (!paySnap.exists) {
+          return { found: false };
+        }
+        const orderData = paySnap.data() || {};
+        const userId = typeof orderData.userId === "string" ? orderData.userId : "";
+        if (!isValidId(userId)) {
+          return { found: false };
+        }
+
+        const alreadyCredited = Boolean(orderData.creditedByAdmin);
+        const shouldCredit = isCreditableNowPaymentsStatus(paymentStatus) && !alreadyCredited;
+
+        const payUpdates = {
+          paymentStatus,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+
+        if (shouldCredit) {
+          const packageDays = Math.max(1, Math.trunc(Number(orderData.packageDays) || 30));
+          const packageName = sanitizeString(orderData.packageName, 60, `Pro ${packageDays} Days`);
+          const subRef = db.collection("subscriptions").doc(userId);
+          const subSnap = await tx.get(subRef);
+          const nowMillis = Date.now();
+          const currentExpiry = subSnap.exists ? Number(subSnap.data().expiresAtMillis || 0) : 0;
+          const newExpiry = computeExtendedExpiryMillis(currentExpiry, packageDays, nowMillis);
+
+          if (subSnap.exists) {
+            tx.update(subRef, {
+              planName: packageName,
+              status: "ACTIVE",
+              expiresAtMillis: newExpiry,
+              blockedByAdmin: false,
+              adminNote: `Auto-activated via NOWPayments IPN #${paymentId}`,
+              lastUpdatedByAdminEmail: "nowpayments-ipn@system",
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          } else {
+            tx.set(subRef, {
+              userId,
+              email: sanitizeString(orderData.userEmail, 120, ""),
+              displayName: sanitizeString((orderData.userEmail || "Trader").split("@")[0], 80, "Trader"),
+              planName: packageName,
+              status: "ACTIVE",
+              trialDaysGranted: 7,
+              trialStartedAtMillis: nowMillis,
+              expiresAtMillis: newExpiry,
+              blockedByAdmin: false,
+              adminNote: `Auto-activated via NOWPayments IPN #${paymentId}`,
+              lastUpdatedByAdminEmail: "nowpayments-ipn@system",
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+
+          payUpdates.creditedByAdmin = true;
+
+          const threadRef = db.collection("chatThreads").doc(userId);
+          const threadSnap = await tx.get(threadRef);
+          const confirmText = `NOWPayments #${paymentId} confirmed automatically via IPN! +${packageDays} days added to your subscription.`;
+          if (threadSnap.exists) {
+            const curUnread = Number(threadSnap.data().unreadByUser || 0);
+            tx.update(threadRef, {
+              lastMessageText: confirmText,
+              lastSenderRole: "SYSTEM",
+              lastMessageAt: FieldValue.serverTimestamp(),
+              unreadByUser: Math.min(999, curUnread + 1),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          } else {
+            tx.set(threadRef, {
+              userId,
+              userEmail: sanitizeString(orderData.userEmail, 120, ""),
+              userName: sanitizeString((orderData.userEmail || "Trader").split("@")[0], 80, "Trader"),
+              lastMessageText: confirmText,
+              lastSenderRole: "SYSTEM",
+              lastMessageAt: FieldValue.serverTimestamp(),
+              unreadByAdmin: 0,
+              unreadByUser: 1,
+              chatLocked: false,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+
+          const msgId = `msg_ipn_${paymentId}`;
+          tx.set(threadRef.collection("messages").doc(msgId), {
+            threadId: userId,
+            senderId: "nowpayments_ipn",
+            senderName: "NOWPayments IPN",
+            senderRole: "SYSTEM",
+            text: confirmText,
+            systemControlTag: `+${packageDays} DAYS (IPN)`,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        tx.update(payRef, payUpdates);
+        return { found: true, credited: shouldCredit, paymentStatus };
+      });
+
+      if (!outcome.found) {
+        res.status(404).json({ error: "Payment order not found" });
+        return;
+      }
+
+      res.status(200).json({ ok: true, ...outcome });
+    } catch (err) {
+      console.error("NOWPayments IPN error:", err);
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+

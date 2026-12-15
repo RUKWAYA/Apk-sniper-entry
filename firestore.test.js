@@ -333,4 +333,275 @@ test("Signals, EA commands, and read-only EA position/execution logs enforce str
   // Client CAN read their own openPositions & tradeExecutions
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("openPositions").get());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("tradeExecutions").get());
+
+  // Forex pairs (GBPUSD, GBPJPY, EURUSD) succeed for tradeSignals
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("tradeSignals").doc("SIG_GBPUSD_4TF_100_BUY").set({
+      userId: ALICE_UID,
+      signalKey: "SIG_GBPUSD_4TF_100_BUY",
+      asset: "GBPUSD",
+      symbolHint: "GBPUSD",
+      timeframe: "4TF",
+      direction: "BUY",
+      signalAction: "BUY",
+      referencePrice: 1.2754,
+      confidenceScore: 0.65,
+      status: "PENDING",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
 });
+
+test("Subscriptions: 7-day trial bounds, self-extension blocked, email spoofing blocked, and admin controls enforced", async () => {
+  const ADMIN_UID = "admin_forexdouble";
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const past = new Date(now - 3000);
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const spoofedAdminDb = testEnv.authenticatedContext("spoof_uid", {
+    email: "forexdoublesniper@gmail.com",
+    email_verified: false,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "forexdoublesniper@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const aliceSubRef = aliceDb.collection("subscriptions").doc(ALICE_UID);
+
+  // User cannot forge 30-day trial or ACTIVE status on create
+  await assertFails(
+    aliceSubRef.set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      displayName: "Alice",
+      planName: "7-Day Free Trial",
+      status: "TRIAL",
+      trialDaysGranted: 7,
+      trialStartedAtMillis: now,
+      expiresAtMillis: now + 30 * DAY_MS,
+      blockedByAdmin: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Valid 7-day trial registration creation succeeds with optional registration metadata
+  await assertSucceeds(
+    aliceSubRef.set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      displayName: "Alice",
+      planName: "7-Day Free Trial",
+      status: "TRIAL",
+      trialDaysGranted: 7,
+      trialStartedAtMillis: now,
+      expiresAtMillis: now + 7 * DAY_MS,
+      blockedByAdmin: false,
+      phoneNumber: "+250788000111",
+      preferredPair: "XAU/USD",
+      termsAccepted: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // User cannot self-extend expiry or unblock themselves
+  await assertFails(
+    aliceSubRef.update({
+      expiresAtMillis: now + 60 * DAY_MS,
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob & unverified spoofed admin cannot read or list subscriptions
+  await assertFails(bobDb.collection("subscriptions").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("subscriptions").get());
+  await assertFails(spoofedAdminDb.collection("subscriptions").get());
+
+  // Verified Admin (forexdoublesniper@gmail.com) CAN list, add days, reduce days, and suspend/restore
+  await assertSucceeds(adminDb.collection("subscriptions").get());
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).update({
+      planName: "Pro Extended (+7d)",
+      status: "ACTIVE",
+      expiresAtMillis: now + 14 * DAY_MS,
+      lastUpdatedByAdminEmail: "forexdoublesniper@gmail.com",
+      adminNote: "Added 7 bonus days",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("subscriptions").doc(ALICE_UID).update({
+      status: "SUSPENDED",
+      blockedByAdmin: true,
+      adminNote: "Paused by admin",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Live Support Chat & NOWPayments: atomic batch create, chat lock enforcement, and admin payment crediting", async () => {
+  const ADMIN_UID = "admin_forexdouble";
+  const past = new Date(Date.now() - 2000);
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "forexdoublesniper@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  // Alice atomically creates her chat thread + first message
+  const batch = aliceDb.batch();
+  const threadRef = aliceDb.collection("chatThreads").doc(ALICE_UID);
+  const msg1Ref = threadRef.collection("messages").doc("msg_1");
+  batch.set(threadRef, {
+    userId: ALICE_UID,
+    userEmail: "alice@example.com",
+    userName: "Alice",
+    lastMessageText: "Hello Admin, please check my subscription.",
+    lastSenderRole: "USER",
+    lastMessageAt: past,
+    unreadByAdmin: 1,
+    unreadByUser: 0,
+    chatLocked: false,
+    createdAt: past,
+    updatedAt: past,
+  });
+  batch.set(msg1Ref, {
+    threadId: ALICE_UID,
+    senderId: ALICE_UID,
+    senderName: "Alice",
+    senderRole: "USER",
+    text: "Hello Admin, please check my subscription.",
+    createdAt: past,
+  });
+  await assertSucceeds(batch.commit());
+
+  // User cannot forge ADMIN role or systemControlTag
+  await assertFails(
+    threadRef.collection("messages").doc("msg_fake_admin").set({
+      threadId: ALICE_UID,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "ADMIN",
+      text: "Self approved",
+      createdAt: past,
+    })
+  );
+
+  // Bob cannot access Alice's chat thread or messages
+  await assertFails(bobDb.collection("chatThreads").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("chatThreads").doc(ALICE_UID).collection("messages").get());
+
+  // Admin replies AND locks chat
+  await assertSucceeds(
+    adminDb.collection("chatThreads").doc(ALICE_UID).update({
+      lastMessageText: "Chat temporarily locked",
+      lastSenderRole: "ADMIN",
+      lastMessageAt: new Date(Date.now() - 500),
+      unreadByAdmin: 0,
+      unreadByUser: 1,
+      chatLocked: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("chatThreads").doc(ALICE_UID).collection("messages").doc("msg_admin").set({
+      threadId: ALICE_UID,
+      senderId: ADMIN_UID,
+      senderName: "Admin",
+      senderRole: "ADMIN",
+      text: "Added 30 days via NOWPayments verification.",
+      systemControlTag: "+30 DAYS",
+      createdAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // Alice cannot send message while chatLocked == true
+  await assertFails(
+    threadRef.collection("messages").doc("msg_locked").set({
+      threadId: ALICE_UID,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderRole: "USER",
+      text: "Trying after lock",
+      createdAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // NOWPayments: Alice creates $20 (30d) & $40 (60d) orders with creditedByAdmin=false, cannot self-credit
+  const payRef = aliceDb.collection("nowPayments").doc("np_556677");
+  await assertSucceeds(
+    payRef.set({
+      userId: ALICE_UID,
+      userEmail: "alice@example.com",
+      packageId: "PRO_30D",
+      packageName: "Sniper Pro · 1 Month",
+      packageDays: 30,
+      priceUsd: 20.0,
+      payCurrency: "usdttrc20",
+      payAmount: 20.15,
+      payAddress: "TExampleAddress1234567890",
+      orderId: "sub_alice_1",
+      nowPaymentId: "556677",
+      paymentStatus: "waiting",
+      creditedByAdmin: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("nowPayments").doc("np_556688").set({
+      userId: ALICE_UID,
+      userEmail: "alice@example.com",
+      packageId: "PRO_60D",
+      packageName: "Sniper Pro · 2 Months",
+      packageDays: 60,
+      priceUsd: 40.0,
+      payCurrency: "usdttrc20",
+      payAmount: 40.25,
+      payAddress: "TExampleAddress1234567890",
+      orderId: "sub_alice_2",
+      nowPaymentId: "556688",
+      paymentStatus: "waiting",
+      creditedByAdmin: false,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("nowPayments").where("userId", "==", ALICE_UID).get());
+  await assertFails(bobDb.collection("nowPayments").where("userId", "==", ALICE_UID).get());
+  await assertFails(
+    payRef.update({
+      paymentStatus: "finished",
+      creditedByAdmin: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("nowPayments").doc("np_556677").update({
+      paymentStatus: "finished",
+      creditedByAdmin: true,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});
+

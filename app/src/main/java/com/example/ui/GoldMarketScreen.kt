@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CandlestickChart
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.HorizontalDivider
@@ -50,7 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,17 +74,29 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.repository.AutoTradeRepository
+import com.example.data.repository.SubscriptionAndChatRepository
 import com.example.domain.model.MobileSectionTab
+import com.example.domain.model.NowPaymentCoin
+import com.example.domain.model.SubscriptionPackage
+import com.example.ui.components.AdminControlConsoleSheet
 import com.example.ui.components.AssetSwitcherBar
 import com.example.ui.components.AutoTradeDashboardSection
 import com.example.ui.components.BullionMetricsCard
+import com.example.ui.components.CompleteProfileRegistrationScreen
 import com.example.ui.components.FeedStatusBanner
 import com.example.ui.components.HeroPriceStrip
 import com.example.ui.components.InteractiveCandlestickCard
+import com.example.ui.components.LiveSupportChatSheet
 import com.example.ui.components.MarketRangesCard
+import com.example.ui.components.PendingRegistrationDraft
 import com.example.ui.components.PerformanceStripCard
 import com.example.ui.components.RecommendedIbBrokersCard
+import com.example.ui.components.RegistrationAuthScreen
+import com.example.ui.components.RegistrationVerificationLoadingScreen
 import com.example.ui.components.RiskManagementCard
+import com.example.ui.components.SubscriptionAccessGateCard
+import com.example.ui.components.SubscriptionAndNowPaymentsSheet
+import com.example.ui.components.SubscriptionSupportBar
 import com.example.ui.components.TechnicalSignalCard
 import com.example.ui.components.TerminalTopBar
 import com.example.ui.components.TimeframeSelectorBar
@@ -102,8 +117,78 @@ fun GoldMarketScreen(
     val authUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
     val signedInUser = authUser
-    val workspaceId = signedInUser?.uid ?: AutoTradeRepository.LOCAL_WORKSPACE_ID
     val context = LocalContext.current
+    var pendingRegistrationDraft by remember { mutableStateOf<PendingRegistrationDraft?>(null) }
+
+    if (signedInUser == null) {
+        RegistrationAuthScreen(
+            isDarkTheme = state.isDarkTheme,
+            onToggleTheme = viewModel::toggleTheme,
+            onPendingRegistrationSet = { draft -> pendingRegistrationDraft = draft },
+            onAuthSuccess = {},
+            modifier = modifier,
+        )
+        return
+    }
+
+    val workspaceId = signedInUser.uid
+    val subChatViewModel = key(workspaceId, signedInUser.email, signedInUser.isEmailVerified) {
+        viewModel<SubscriptionAndChatViewModel>(
+            key = "sub_chat_${workspaceId}_${signedInUser.isEmailVerified}",
+            factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    SubscriptionAndChatViewModel(
+                        repository = SubscriptionAndChatRepository(context.applicationContext),
+                        userId = workspaceId,
+                        userEmail = signedInUser.email.orEmpty(),
+                        userDisplayName = signedInUser.displayName.orEmpty(),
+                        emailVerified = signedInUser.isEmailVerified,
+                    ) as T
+            },
+        )
+    }
+    val subChatState by subChatViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        workspaceId,
+        subChatState.isAdminCheckComplete,
+        subChatState.isSubscriptionLoaded,
+        subChatState.needsProfileRegistration,
+        pendingRegistrationDraft,
+    ) {
+        val draft = pendingRegistrationDraft ?: return@LaunchedEffect
+        if (!subChatState.isAdminCheckComplete || !subChatState.isSubscriptionLoaded) return@LaunchedEffect
+        if (subChatState.needsProfileRegistration) {
+            pendingRegistrationDraft = null
+            subChatViewModel.completeRegistration(
+                displayName = draft.displayName,
+                phoneNumber = draft.phoneNumber,
+                preferredPair = draft.preferredPair,
+                termsAccepted = draft.termsAccepted,
+            )
+        } else {
+            pendingRegistrationDraft = null
+        }
+    }
+
+    if (!subChatState.isAdminCheckComplete || !subChatState.isSubscriptionLoaded || pendingRegistrationDraft != null) {
+        RegistrationVerificationLoadingScreen(
+            email = signedInUser.email.orEmpty(),
+            modifier = modifier,
+        )
+        return
+    }
+
+    if (subChatState.needsProfileRegistration) {
+        CompleteProfileRegistrationScreen(
+            state = subChatState,
+            onCompleteRegistration = subChatViewModel::completeRegistration,
+            onClearFeedback = subChatViewModel::clearFeedback,
+            modifier = modifier,
+        )
+        return
+    }
 
     val autoViewModel = key(workspaceId) {
         viewModel<AutoTradeViewModel>(
@@ -120,13 +205,19 @@ fun GoldMarketScreen(
     }
     val autoState by autoViewModel.uiState.collectAsStateWithLifecycle()
 
-    // Pause automatic polling cleanly whenever the app moves to the background
-    LaunchedEffect(lifecycleOwner) {
+    var showSubscriptionSheet by remember { mutableStateOf(false) }
+    var showLiveChatSheet by remember { mutableStateOf(false) }
+    var showAdminConsoleSheet by remember { mutableStateOf(false) }
+
+    // Pause automatic polling cleanly whenever the app moves to the background or access is locked
+    LaunchedEffect(lifecycleOwner, workspaceId, subChatState.hasActiveAccess) {
+        if (!subChatState.hasActiveAccess) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.pollSpotWhileActive()
         }
     }
-    LaunchedEffect(lifecycleOwner, state.selectedAsset, state.selectedTimeframe) {
+    LaunchedEffect(lifecycleOwner, workspaceId, state.selectedAsset, state.selectedTimeframe, subChatState.hasActiveAccess) {
+        if (!subChatState.hasActiveAccess) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.pollChartWhileActive(state.selectedAsset, state.selectedTimeframe)
         }
@@ -145,6 +236,7 @@ fun GoldMarketScreen(
         state.multiTimeframeConsensus.alignedDirection,
         state.multiTimeframeConsensus.latestBarTimestampSec,
         autoEligibleSignature,
+        subChatState.hasActiveAccess,
     ) {
         autoViewModel.evaluateAndDispatchSignalFlow(
             asset = state.selectedAsset,
@@ -152,6 +244,7 @@ fun GoldMarketScreen(
             referencePrice = liveRefPrice,
             atr14 = state.atr14,
             accounts = autoState.accounts,
+            isSubscriptionActive = subChatState.hasActiveAccess,
         )
     }
 
@@ -188,6 +281,12 @@ fun GoldMarketScreen(
                         onToggleAutoRefresh = viewModel::toggleAutoRefresh,
                         onToggleTheme = viewModel::toggleTheme,
                     )
+                    SubscriptionSupportBar(
+                        subState = subChatState,
+                        onOpenSubscription = { showSubscriptionSheet = true },
+                        onOpenLiveChat = { showLiveChatSheet = true },
+                        onOpenAdminConsole = { showAdminConsoleSheet = true },
+                    )
                     HorizontalDivider(color = colors.cardBorder.copy(alpha = 0.6f), thickness = 1.dp)
                 }
             },
@@ -207,15 +306,16 @@ fun GoldMarketScreen(
                                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            val servicesLocked = !subChatState.hasActiveAccess
                             NavigationBarItem(
                                 selected = state.selectedMobileTab == MobileSectionTab.CHART,
                                 onClick = { viewModel.selectMobileTab(MobileSectionTab.CHART) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.CHART) {
-                                            Icons.Filled.CandlestickChart
-                                        } else {
-                                            Icons.Outlined.CandlestickChart
+                                        imageVector = when {
+                                            servicesLocked -> Icons.Outlined.Lock
+                                            state.selectedMobileTab == MobileSectionTab.CHART -> Icons.Filled.CandlestickChart
+                                            else -> Icons.Outlined.CandlestickChart
                                         },
                                         contentDescription = stringResource(R.string.tab_overview),
                                     )
@@ -236,10 +336,10 @@ fun GoldMarketScreen(
                                 onClick = { viewModel.selectMobileTab(MobileSectionTab.TECHNICALS) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.TECHNICALS) {
-                                            Icons.Filled.Speed
-                                        } else {
-                                            Icons.Outlined.Speed
+                                        imageVector = when {
+                                            servicesLocked -> Icons.Outlined.Lock
+                                            state.selectedMobileTab == MobileSectionTab.TECHNICALS -> Icons.Filled.Speed
+                                            else -> Icons.Outlined.Speed
                                         },
                                         contentDescription = stringResource(R.string.tab_technicals),
                                     )
@@ -260,10 +360,10 @@ fun GoldMarketScreen(
                                 onClick = { viewModel.selectMobileTab(MobileSectionTab.RISK) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.RISK) {
-                                            Icons.Filled.Shield
-                                        } else {
-                                            Icons.Outlined.Shield
+                                        imageVector = when {
+                                            servicesLocked -> Icons.Outlined.Lock
+                                            state.selectedMobileTab == MobileSectionTab.RISK -> Icons.Filled.Shield
+                                            else -> Icons.Outlined.Shield
                                         },
                                         contentDescription = stringResource(R.string.tab_risk),
                                     )
@@ -284,10 +384,10 @@ fun GoldMarketScreen(
                                 onClick = { viewModel.selectMobileTab(MobileSectionTab.STATS) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.STATS) {
-                                            Icons.Filled.Analytics
-                                        } else {
-                                            Icons.Outlined.Analytics
+                                        imageVector = when {
+                                            servicesLocked -> Icons.Outlined.Lock
+                                            state.selectedMobileTab == MobileSectionTab.STATS -> Icons.Filled.Analytics
+                                            else -> Icons.Outlined.Analytics
                                         },
                                         contentDescription = stringResource(R.string.tab_markets),
                                     )
@@ -308,10 +408,10 @@ fun GoldMarketScreen(
                                 onClick = { viewModel.selectMobileTab(MobileSectionTab.AUTO_TRADE) },
                                 icon = {
                                     Icon(
-                                        imageVector = if (state.selectedMobileTab == MobileSectionTab.AUTO_TRADE) {
-                                            Icons.Filled.Bolt
-                                        } else {
-                                            Icons.Outlined.Bolt
+                                        imageVector = when {
+                                            servicesLocked -> Icons.Outlined.Lock
+                                            state.selectedMobileTab == MobileSectionTab.AUTO_TRADE -> Icons.Filled.Bolt
+                                            else -> Icons.Outlined.Bolt
                                         },
                                         contentDescription = stringResource(R.string.tab_auto_trade),
                                     )
@@ -333,14 +433,40 @@ fun GoldMarketScreen(
             },
         ) { innerPadding ->
             when {
+                !subChatState.hasActiveAccess -> {
+                    val lockedLabel = if (isCompactPhone) {
+                        when (state.selectedMobileTab) {
+                            MobileSectionTab.CHART -> "Live Charts Service"
+                            MobileSectionTab.TECHNICALS -> "4-TF Signals Service"
+                            MobileSectionTab.RISK -> "Risk Sizer Service"
+                            MobileSectionTab.STATS -> "Market Stats Service"
+                            MobileSectionTab.AUTO_TRADE -> "MT4 / MT5 Auto-Trading"
+                        }
+                    } else {
+                        "All Trading Services"
+                    }
+                    LockedServicesPaywallView(
+                        subChatState = subChatState,
+                        lockedServiceName = lockedLabel,
+                        onCreateOrder = subChatViewModel::createNowPaymentOrder,
+                        onOpenSubscriptionSheet = { showSubscriptionSheet = true },
+                        onOpenLiveChat = { showLiveChatSheet = true },
+                        contentPadding = innerPadding,
+                    )
+                }
+
                 isExpandedDesktop -> {
                     ExpandedTerminalLayout(
                         state = state,
                         viewModel = viewModel,
                         autoState = autoState,
                         autoViewModel = autoViewModel,
-                        isCloudSignedIn = signedInUser != null,
-                        userEmail = signedInUser?.email,
+                        subChatState = subChatState,
+                        onCreateOrder = subChatViewModel::createNowPaymentOrder,
+                        onOpenSubscriptionSheet = { showSubscriptionSheet = true },
+                        onOpenLiveChat = { showLiveChatSheet = true },
+                        isCloudSignedIn = true,
+                        userEmail = if (subChatState.isAdmin) "Verified Administrator" else signedInUser.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
@@ -352,8 +478,12 @@ fun GoldMarketScreen(
                         viewModel = viewModel,
                         autoState = autoState,
                         autoViewModel = autoViewModel,
-                        isCloudSignedIn = signedInUser != null,
-                        userEmail = signedInUser?.email,
+                        subChatState = subChatState,
+                        onCreateOrder = subChatViewModel::createNowPaymentOrder,
+                        onOpenSubscriptionSheet = { showSubscriptionSheet = true },
+                        onOpenLiveChat = { showLiveChatSheet = true },
+                        isCloudSignedIn = true,
+                        userEmail = if (subChatState.isAdmin) "Verified Administrator" else signedInUser.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
@@ -365,13 +495,93 @@ fun GoldMarketScreen(
                         viewModel = viewModel,
                         autoState = autoState,
                         autoViewModel = autoViewModel,
-                        isCloudSignedIn = signedInUser != null,
-                        userEmail = signedInUser?.email,
+                        subChatState = subChatState,
+                        onCreateOrder = subChatViewModel::createNowPaymentOrder,
+                        onOpenSubscriptionSheet = { showSubscriptionSheet = true },
+                        onOpenLiveChat = { showLiveChatSheet = true },
+                        isCloudSignedIn = true,
+                        userEmail = if (subChatState.isAdmin) "Verified Administrator" else signedInUser.email,
                         viewportHeight = height,
                         contentPadding = innerPadding,
                     )
                 }
             }
+        }
+
+        if (showSubscriptionSheet) {
+            SubscriptionAndNowPaymentsSheet(
+                state = subChatState,
+                onDismiss = { showSubscriptionSheet = false },
+                onCreateOrder = subChatViewModel::createNowPaymentOrder,
+                onRefreshOrderStatus = subChatViewModel::refreshNowPaymentStatus,
+                onNotifyAdminOrder = subChatViewModel::notifyAdminAboutPayment,
+                onTestPaymentConnection = subChatViewModel::runPaymentDiagnostics,
+                onOpenLiveChat = { showLiveChatSheet = true },
+                onOpenAdminConsole = { showAdminConsoleSheet = true },
+                onClearFeedback = subChatViewModel::clearFeedback,
+            )
+        }
+
+        if (showLiveChatSheet) {
+            LiveSupportChatSheet(
+                state = subChatState,
+                onDismiss = { showLiveChatSheet = false },
+                onSendMessage = subChatViewModel::sendUserMessage,
+                onMarkRead = subChatViewModel::markMyChatRead,
+            )
+        }
+
+        if (showAdminConsoleSheet && subChatState.isAdmin) {
+            AdminControlConsoleSheet(
+                state = subChatState,
+                onDismiss = { showAdminConsoleSheet = false },
+                onSelectChatUser = subChatViewModel::selectAdminChatUser,
+                onAdjustDays = subChatViewModel::adminAdjustDays,
+                onSetBlocked = subChatViewModel::adminSetUserBlocked,
+                onSetChatLocked = subChatViewModel::adminSetChatLocked,
+                onSendAdminReply = subChatViewModel::sendAdminMessage,
+                onRefreshPaymentStatus = subChatViewModel::refreshNowPaymentStatus,
+                onApproveAndCreditPayment = subChatViewModel::adminVerifyAndCreditNowPayment,
+                onTestPaymentConnection = subChatViewModel::runPaymentDiagnostics,
+                onClearFeedback = subChatViewModel::clearFeedback,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LockedServicesPaywallView(
+    subChatState: SubscriptionChatUiState,
+    lockedServiceName: String,
+    onCreateOrder: (SubscriptionPackage, NowPaymentCoin) -> Unit,
+    onOpenSubscriptionSheet: () -> Unit,
+    onOpenLiveChat: () -> Unit,
+    contentPadding: PaddingValues,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(contentPadding)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .testTag("locked_services_paywall_view"),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SubscriptionAccessGateCard(
+                state = subChatState,
+                onCreateOrder = onCreateOrder,
+                onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                onOpenLiveChat = onOpenLiveChat,
+                lockedServiceName = lockedServiceName,
+            )
+            AttributionFooter()
         }
     }
 }
@@ -382,6 +592,10 @@ private fun ExpandedTerminalLayout(
     viewModel: GoldMarketViewModel,
     autoState: AutoTradeUiState,
     autoViewModel: AutoTradeViewModel,
+    subChatState: SubscriptionChatUiState,
+    onCreateOrder: (SubscriptionPackage, NowPaymentCoin) -> Unit,
+    onOpenSubscriptionSheet: () -> Unit,
+    onOpenLiveChat: () -> Unit,
     isCloudSignedIn: Boolean,
     userEmail: String?,
     viewportHeight: Dp,
@@ -469,20 +683,30 @@ private fun ExpandedTerminalLayout(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                TechnicalSignalCard(
-                    timeframe = state.selectedTimeframe,
-                    summary = state.technicalSummary,
-                    isTableExpanded = state.isIndicatorsTableExpanded,
-                    onToggleTable = viewModel::toggleIndicatorsTableExpanded,
-                )
-                RiskManagementCardSection(state = state, viewModel = viewModel)
-                AutoTradeSectionHost(
-                    state = state,
-                    autoState = autoState,
-                    autoViewModel = autoViewModel,
-                    isCloudSignedIn = isCloudSignedIn,
-                    userEmail = userEmail,
-                )
+                if (subChatState.hasActiveAccess) {
+                    TechnicalSignalCard(
+                        timeframe = state.selectedTimeframe,
+                        summary = state.technicalSummary,
+                        isTableExpanded = state.isIndicatorsTableExpanded,
+                        onToggleTable = viewModel::toggleIndicatorsTableExpanded,
+                    )
+                    RiskManagementCardSection(state = state, viewModel = viewModel)
+                    AutoTradeSectionHost(
+                        state = state,
+                        autoState = autoState,
+                        autoViewModel = autoViewModel,
+                        isSubscriptionActive = subChatState.hasActiveAccess,
+                        isCloudSignedIn = isCloudSignedIn,
+                        userEmail = userEmail,
+                    )
+                } else {
+                    SubscriptionAccessGateCard(
+                        state = subChatState,
+                        onCreateOrder = onCreateOrder,
+                        onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                        onOpenLiveChat = onOpenLiveChat,
+                    )
+                }
                 RecommendedIbBrokersCard()
                 MarketRangesCard(
                     history = state.history,
@@ -507,6 +731,10 @@ private fun MediumTabletLayout(
     viewModel: GoldMarketViewModel,
     autoState: AutoTradeUiState,
     autoViewModel: AutoTradeViewModel,
+    subChatState: SubscriptionChatUiState,
+    onCreateOrder: (SubscriptionPackage, NowPaymentCoin) -> Unit,
+    onOpenSubscriptionSheet: () -> Unit,
+    onOpenLiveChat: () -> Unit,
     isCloudSignedIn: Boolean,
     userEmail: String?,
     viewportHeight: Dp,
@@ -577,50 +805,61 @@ private fun MediumTabletLayout(
                 asset = state.selectedAsset,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                TechnicalSignalCard(
-                    timeframe = state.selectedTimeframe,
-                    summary = state.technicalSummary,
-                    isTableExpanded = state.isIndicatorsTableExpanded,
-                    onToggleTable = viewModel::toggleIndicatorsTableExpanded,
-                    modifier = Modifier.weight(1f),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+            if (subChatState.hasActiveAccess) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    MarketRangesCard(
-                        history = state.history,
-                        currentSpot = state.activeSpotPrice,
-                        asset = state.selectedAsset,
+                    TechnicalSignalCard(
+                        timeframe = state.selectedTimeframe,
+                        summary = state.technicalSummary,
+                        isTableExpanded = state.isIndicatorsTableExpanded,
+                        onToggleTable = viewModel::toggleIndicatorsTableExpanded,
+                        modifier = Modifier.weight(1f),
                     )
-                    BullionMetricsCard(
-                        asset = state.selectedAsset,
-                        spot = state.spotQuote,
-                        previousClose = state.previousClose,
-                        chartLastClose = state.candles.lastOrNull()?.close,
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MarketRangesCard(
+                            history = state.history,
+                            currentSpot = state.activeSpotPrice,
+                            asset = state.selectedAsset,
+                        )
+                        BullionMetricsCard(
+                            asset = state.selectedAsset,
+                            spot = state.spotQuote,
+                            previousClose = state.previousClose,
+                            chartLastClose = state.candles.lastOrNull()?.close,
+                        )
+                    }
                 }
+                RiskManagementCardSection(
+                    state = state,
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                AutoTradeSectionHost(
+                    state = state,
+                    autoState = autoState,
+                    autoViewModel = autoViewModel,
+                    isSubscriptionActive = subChatState.hasActiveAccess,
+                    isCloudSignedIn = isCloudSignedIn,
+                    userEmail = userEmail,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            } else {
+                SubscriptionAccessGateCard(
+                    state = subChatState,
+                    onCreateOrder = onCreateOrder,
+                    onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                    onOpenLiveChat = onOpenLiveChat,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
-            RiskManagementCardSection(
-                state = state,
-                viewModel = viewModel,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            AutoTradeSectionHost(
-                state = state,
-                autoState = autoState,
-                autoViewModel = autoViewModel,
-                isCloudSignedIn = isCloudSignedIn,
-                userEmail = userEmail,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
             RecommendedIbBrokersCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
@@ -635,6 +874,10 @@ private fun CompactPhoneLayout(
     viewModel: GoldMarketViewModel,
     autoState: AutoTradeUiState,
     autoViewModel: AutoTradeViewModel,
+    subChatState: SubscriptionChatUiState,
+    onCreateOrder: (SubscriptionPackage, NowPaymentCoin) -> Unit,
+    onOpenSubscriptionSheet: () -> Unit,
+    onOpenLiveChat: () -> Unit,
     isCloudSignedIn: Boolean,
     userEmail: String?,
     viewportHeight: Dp,
@@ -712,38 +955,68 @@ private fun CompactPhoneLayout(
                     asset = state.selectedAsset,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
-                TechnicalSignalCard(
-                    timeframe = state.selectedTimeframe,
-                    summary = state.technicalSummary,
-                    isTableExpanded = state.isIndicatorsTableExpanded,
-                    onToggleTable = viewModel::toggleIndicatorsTableExpanded,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (subChatState.hasActiveAccess) {
+                    TechnicalSignalCard(
+                        timeframe = state.selectedTimeframe,
+                        summary = state.technicalSummary,
+                        isTableExpanded = state.isIndicatorsTableExpanded,
+                        onToggleTable = viewModel::toggleIndicatorsTableExpanded,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                } else {
+                    SubscriptionAccessGateCard(
+                        state = subChatState,
+                        onCreateOrder = onCreateOrder,
+                        onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                        onOpenLiveChat = onOpenLiveChat,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
 
             MobileSectionTab.TECHNICALS -> {
-                TechnicalSignalCard(
-                    timeframe = state.selectedTimeframe,
-                    summary = state.technicalSummary,
-                    isTableExpanded = true,
-                    onToggleTable = {},
-                    alwaysShowTable = true,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                PerformanceStripCard(
-                    metrics = state.performanceMetrics,
-                    stretchColumns = false,
-                    asset = state.selectedAsset,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (subChatState.hasActiveAccess) {
+                    TechnicalSignalCard(
+                        timeframe = state.selectedTimeframe,
+                        summary = state.technicalSummary,
+                        isTableExpanded = true,
+                        onToggleTable = {},
+                        alwaysShowTable = true,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    PerformanceStripCard(
+                        metrics = state.performanceMetrics,
+                        stretchColumns = false,
+                        asset = state.selectedAsset,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                } else {
+                    SubscriptionAccessGateCard(
+                        state = subChatState,
+                        onCreateOrder = onCreateOrder,
+                        onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                        onOpenLiveChat = onOpenLiveChat,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
 
             MobileSectionTab.RISK -> {
-                RiskManagementCardSection(
-                    state = state,
-                    viewModel = viewModel,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (subChatState.hasActiveAccess) {
+                    RiskManagementCardSection(
+                        state = state,
+                        viewModel = viewModel,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                } else {
+                    SubscriptionAccessGateCard(
+                        state = subChatState,
+                        onCreateOrder = onCreateOrder,
+                        onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                        onOpenLiveChat = onOpenLiveChat,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
 
             MobileSectionTab.STATS -> {
@@ -772,14 +1045,25 @@ private fun CompactPhoneLayout(
             }
 
             MobileSectionTab.AUTO_TRADE -> {
-                AutoTradeSectionHost(
-                    state = state,
-                    autoState = autoState,
-                    autoViewModel = autoViewModel,
-                    isCloudSignedIn = isCloudSignedIn,
-                    userEmail = userEmail,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (subChatState.hasActiveAccess) {
+                    AutoTradeSectionHost(
+                        state = state,
+                        autoState = autoState,
+                        autoViewModel = autoViewModel,
+                        isSubscriptionActive = subChatState.hasActiveAccess,
+                        isCloudSignedIn = isCloudSignedIn,
+                        userEmail = userEmail,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                } else {
+                    SubscriptionAccessGateCard(
+                        state = subChatState,
+                        onCreateOrder = onCreateOrder,
+                        onOpenSubscriptionSheet = onOpenSubscriptionSheet,
+                        onOpenLiveChat = onOpenLiveChat,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
                 RecommendedIbBrokersCard(
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -843,7 +1127,7 @@ private fun AutoTradeQuickEntryStrip(
                     text = when {
                         armedAccountsCount > 0 -> "$armedAccountsCount account(s) armed · Auto-trading on signal flow"
                         totalAccountsCount > 0 -> "$totalAccountsCount account(s) linked · Tap to arm Auto Trading"
-                        else -> "Connect MT4 & MT5 · No login needed"
+                        else -> "Connect MT4 & MT5 · Synced to your account"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (armedAccountsCount > 0) colors.bullish else colors.textMuted,
@@ -865,6 +1149,7 @@ private fun AutoTradeSectionHost(
     state: GoldMarketUiState,
     autoState: AutoTradeUiState,
     autoViewModel: AutoTradeViewModel,
+    isSubscriptionActive: Boolean,
     isCloudSignedIn: Boolean,
     userEmail: String?,
     modifier: Modifier = Modifier,
@@ -888,7 +1173,9 @@ private fun AutoTradeSectionHost(
         onDisconnectAccount = autoViewModel::disconnectAccount,
         onReconnectAccount = autoViewModel::reconnectAccount,
         onDeleteAccount = autoViewModel::deleteAccount,
-        onPublishLiveSignal = autoViewModel::publishLiveSignal,
+        onPublishLiveSignal = { asset, consensus, px, atr ->
+            autoViewModel.publishLiveSignal(asset, consensus, px, atr, isSubscriptionActive)
+        },
         onEmergencyCloseAll = autoViewModel::emergencyCloseAll,
         onDismissCredentialsDialog = autoViewModel::dismissCredentialsDialog,
         onClearBanner = autoViewModel::clearBanner,
