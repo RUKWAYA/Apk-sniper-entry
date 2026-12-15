@@ -85,40 +85,76 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -euo pipefail
-          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '\r\n ' | base64 -d > app/google-services.json
-            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
-            printf '%s\n' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
-            echo "Created app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -f app/google-services.json ]; then
-            echo "Using checked-in app/google-services.json."
-          else
-            echo "::error::app/google-services.json is missing. Push app/google-services.json to GitHub OR set GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
           python3 - <<'PY'
-          import json, sys
-          with open("app/google-services.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
-          clients = data.get("client", [])
+          import base64, json, os, sys
+
+          target_path = "app/google-services.json"
           expected_pkg = "com.aistudio.igicwacoinfx.goldrx"
+
+          b64_secret = (os.environ.get("GOOGLE_SERVICES_JSON_BASE64") or "").strip()
+          raw_secret = (os.environ.get("GOOGLE_SERVICES_JSON") or "").strip()
+
+          if os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+              print("Using existing app/google-services.json from repository.")
+          elif b64_secret:
+              compact = "".join(b64_secret.split())
+              if compact.startswith("{"):
+                  decoded = b64_secret.encode("utf-8")
+              else:
+                  padded = compact + ("=" * ((4 - len(compact) % 4) % 4))
+                  try:
+                      decoded = base64.b64decode(padded, validate=True)
+                  except Exception:
+                      try:
+                          decoded = base64.urlsafe_b64decode(padded)
+                      except Exception as exc:
+                          print(f"::error::Failed to Base64-decode GOOGLE_SERVICES_JSON_BASE64 ({type(exc).__name__}).", file=sys.stderr)
+                          sys.exit(1)
+              with open(target_path, "wb") as f:
+                  f.write(decoded)
+              print("Created app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+          elif raw_secret:
+              with open(target_path, "w", encoding="utf-8") as f:
+                  f.write(raw_secret + "\n")
+              print("Created app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          else:
+              print(
+                  "::error::app/google-services.json is missing. Either commit/push app/google-services.json to GitHub OR create GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          try:
+              with open(target_path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception as exc:
+              print(f"::error::app/google-services.json is not valid JSON ({type(exc).__name__}).", file=sys.stderr)
+              sys.exit(1)
+
+          if not isinstance(data, dict) or not data.get("project_info", {}).get("project_id"):
+              print("::error::app/google-services.json is missing project_info.project_id.", file=sys.stderr)
+              sys.exit(1)
+
+          clients = data.get("client", [])
           matching = [
               c for c in clients
               if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected_pkg
           ]
           if not matching:
-              print(f"::error::app/google-services.json does not contain package_name={expected_pkg}", file=sys.stderr)
+              print(f"::error::app/google-services.json does not contain package_name={expected_pkg}.", file=sys.stderr)
               sys.exit(1)
+
           has_web_client = any(
               o.get("client_type") == 3
               for c in matching
               for o in c.get("oauth_client", [])
           )
           if not has_web_client:
-              print("::warning::app/google-services.json has no client_type=3 Web OAuth client; default_web_client_id may be missing for Google Sign-In.", file=sys.stderr)
-          print(f"Verified Firebase config for {expected_pkg} (web_client={has_web_client}).")
+              print(
+                  "::warning::app/google-services.json has no client_type=3 Web OAuth client; default_web_client_id will be missing for Google Sign-In.",
+                  file=sys.stderr,
+              )
+          print(f"Verified Firebase config for {expected_pkg} (web_client_present={has_web_client}).")
           PY
 
       - name: Set up Gradle
