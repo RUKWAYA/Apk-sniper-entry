@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -54,6 +53,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.data.remote.FirebaseSafety
 import com.example.ui.theme.LocalMarketColors
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -95,7 +95,12 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope,
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val firebaseAuth = FirebaseSafety.authOrNull(context) ?: run {
+        Log.w("Auth", "Skipping auto sign-in: FirebaseApp is not initialized (missing google-services.json)")
+        onUnauthenticated()
+        return
+    }
+    if (firebaseAuth.currentUser != null) {
         onAuthSuccess()
         return
     }
@@ -103,7 +108,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = FirebaseSafety.resolveDefaultWebClientId(context) ?: run {
         Log.w(
             "Auth",
             "Google Sign-In configuration missing: default_web_client_id not found (ensure app/google-services.json is configured)",
@@ -124,7 +129,7 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -148,11 +153,15 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
 ) {
+    val firebaseAuth = FirebaseSafety.authOrNull(context) ?: run {
+        onAuthError("Firebase is not initialized in this APK build because app/google-services.json was missing during compilation. Configure GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild.")
+        return
+    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
+    val clientId = FirebaseSafety.resolveDefaultWebClientId(context) ?: run {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found. Ensure app/google-services.json is configured with a Web OAuth client.")
         return
     }
@@ -165,7 +174,7 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type")
@@ -197,7 +206,8 @@ fun signOutFromCloud(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
+                    .onFailure { Log.w("Auth", "Firebase signOut skipped: ${it.message}") }
                 onSignOutComplete()
             }
         }
@@ -459,16 +469,3 @@ private fun shareEaText(context: Context, fileName: String, content: String): Bo
         context.startActivity(Intent.createChooser(sendIntent, "Export $fileName"))
         true
     }.getOrDefault(false)
-
-@SuppressLint("DiscouragedApi")
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier(
-        "default_web_client_id",
-        "string",
-        context.packageName,
-    )
-    if (resId == 0) return null
-    return runCatching { context.getString(resId).trim() }
-        .getOrNull()
-        ?.takeIf { it.isNotEmpty() }
-}

@@ -84,17 +84,42 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          set -euo pipefail
           if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | base64 -d > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d '\r\n ' | base64 -d > app/google-services.json
+            echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           elif [ -n "${GOOGLE_SERVICES_JSON}" ]; then
             printf '%s\n' "${GOOGLE_SERVICES_JSON}" > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            echo "Created app/google-services.json from GOOGLE_SERVICES_JSON secret."
           elif [ -f app/google-services.json ]; then
             echo "Using checked-in app/google-services.json."
           else
-            echo "::warning::app/google-services.json is missing. Add it to the repository or set GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in GitHub Actions Secrets so Firebase and Google Sign-In work at runtime."
+            echo "::error::app/google-services.json is missing. Push app/google-services.json to GitHub OR set GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
+
+          python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          clients = data.get("client", [])
+          expected_pkg = "com.aistudio.igicwacoinfx.goldrx"
+          matching = [
+              c for c in clients
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == expected_pkg
+          ]
+          if not matching:
+              print(f"::error::app/google-services.json does not contain package_name={expected_pkg}", file=sys.stderr)
+              sys.exit(1)
+          has_web_client = any(
+              o.get("client_type") == 3
+              for c in matching
+              for o in c.get("oauth_client", [])
+          )
+          if not has_web_client:
+              print("::warning::app/google-services.json has no client_type=3 Web OAuth client; default_web_client_id may be missing for Google Sign-In.", file=sys.stderr)
+          print(f"Verified Firebase config for {expected_pkg} (web_client={has_web_client}).")
+          PY
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6

@@ -100,6 +100,7 @@ fun RegistrationAuthScreen(
     onToggleTheme: () -> Unit,
     onPendingRegistrationSet: (PendingRegistrationDraft?) -> Unit,
     onAuthSuccess: () -> Unit,
+    isFirebaseConfigured: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -108,7 +109,7 @@ fun RegistrationAuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var activeTab by remember { mutableStateOf(AuthScreenTab.REGISTER) }
-    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var isCheckingAutoSignIn by remember(isFirebaseConfigured) { mutableStateOf(isFirebaseConfigured) }
     var isSubmittingRegister by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
@@ -118,7 +119,11 @@ fun RegistrationAuthScreen(
     var preferredPair by remember { mutableStateOf(MarketAsset.XAU.pairLabel) }
     var termsAccepted by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isFirebaseConfigured) {
+        if (!isFirebaseConfigured) {
+            isCheckingAutoSignIn = false
+            return@LaunchedEffect
+        }
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -284,6 +289,24 @@ fun RegistrationAuthScreen(
                             .weight(1f)
                             .testTag("auth_tab_sign_in"),
                     )
+                }
+
+                if (!isFirebaseConfigured) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("firebase_missing_config_banner")
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.bearishContainer)
+                            .border(1.dp, colors.bearish.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                    ) {
+                        Text(
+                            text = "Firebase config missing in this APK build (google-services.json was not bundled). Add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild to activate Google Sign-In.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onBearishContainer,
+                        )
+                    }
                 }
 
                 if (isCheckingAutoSignIn) {

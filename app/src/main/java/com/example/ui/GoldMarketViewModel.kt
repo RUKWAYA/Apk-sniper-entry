@@ -374,22 +374,33 @@ class GoldMarketViewModel(
             val asset = controls.value.selectedAsset
             val tf = controls.value.selectedTimeframe
             syncStatus.value = syncStatus.value.copy(isInitialSpotLoading = true, isChartFetching = true)
-            val spotDeferred = async { repository.refreshSpot(force = false) }
-            val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
-            val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
-            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
-            val spotOutcome = spotDeferred.await()
-            val historyOutcome = historyDeferred.await()
-            val chartOutcome = chartDeferred.await()
-            mtfDeferred.await()
-            syncStatus.value = syncStatus.value.copy(
-                isInitialSpotLoading = false,
-                isChartFetching = false,
-                lastSpotOutcome = spotOutcome,
-                lastHistoryOutcome = historyOutcome,
-                lastChartOutcome = chartOutcome,
-                clockTickMillis = System.currentTimeMillis(),
-            )
+            try {
+                val spotDeferred = async { repository.refreshSpot(force = false) }
+                val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
+                val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
+                val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
+                val spotOutcome = spotDeferred.await()
+                val historyOutcome = historyDeferred.await()
+                val chartOutcome = chartDeferred.await()
+                mtfDeferred.await()
+                syncStatus.value = syncStatus.value.copy(
+                    isInitialSpotLoading = false,
+                    isChartFetching = false,
+                    lastSpotOutcome = spotOutcome,
+                    lastHistoryOutcome = historyOutcome,
+                    lastChartOutcome = chartOutcome,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                syncStatus.value = syncStatus.value.copy(
+                    isInitialSpotLoading = false,
+                    isChartFetching = false,
+                    lastSpotOutcome = FetchOutcome.NetworkError,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            }
         }
     }
 

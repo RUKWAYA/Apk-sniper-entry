@@ -101,9 +101,9 @@ import com.example.ui.components.TechnicalSignalCard
 import com.example.ui.components.TerminalTopBar
 import com.example.ui.components.TimeframeSelectorBar
 import com.example.ui.components.authStateFlow
+import com.example.data.remote.FirebaseSafety
 import com.example.ui.theme.LocalMarketColors
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun GoldMarketScreen(
@@ -114,10 +114,15 @@ fun GoldMarketScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = LocalMarketColors.current
 
-    val authUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-    val signedInUser = authUser
     val context = LocalContext.current
+    val firebaseAuth = remember(context) { FirebaseSafety.authOrNull(context) }
+    val isFirebaseConfigured = remember(context, firebaseAuth) {
+        firebaseAuth != null && FirebaseSafety.hasWebClientId(context)
+    }
+    val authUser by remember(firebaseAuth) {
+        firebaseAuth?.authStateFlow() ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
+    val signedInUser = authUser
     var pendingRegistrationDraft by remember { mutableStateOf<PendingRegistrationDraft?>(null) }
 
     if (signedInUser == null) {
@@ -126,6 +131,7 @@ fun GoldMarketScreen(
             onToggleTheme = viewModel::toggleTheme,
             onPendingRegistrationSet = { draft -> pendingRegistrationDraft = draft },
             onAuthSuccess = {},
+            isFirebaseConfigured = isFirebaseConfigured,
             modifier = modifier,
         )
         return
