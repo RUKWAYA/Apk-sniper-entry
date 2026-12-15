@@ -94,9 +94,7 @@ jobs:
           b64_secret = (os.environ.get("GOOGLE_SERVICES_JSON_BASE64") or "").strip()
           raw_secret = (os.environ.get("GOOGLE_SERVICES_JSON") or "").strip()
 
-          if os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
-              print("Using existing app/google-services.json from repository.")
-          elif b64_secret:
+          if b64_secret:
               compact = "".join(b64_secret.split())
               if compact.startswith("{"):
                   decoded = b64_secret.encode("utf-8")
@@ -112,14 +110,16 @@ jobs:
                           sys.exit(1)
               with open(target_path, "wb") as f:
                   f.write(decoded)
-              print("Created app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+              print("Generated app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
           elif raw_secret:
               with open(target_path, "w", encoding="utf-8") as f:
                   f.write(raw_secret + "\n")
-              print("Created app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+              print("Generated app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif os.path.isfile(target_path) and os.path.getsize(target_path) > 0:
+              print("Using existing app/google-services.json from repository.")
           else:
               print(
-                  "::error::app/google-services.json is missing. Either commit/push app/google-services.json to GitHub OR create GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions.",
+                  "::error::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 (base64 of google-services.json) or GOOGLE_SERVICES_JSON in GitHub Repository Settings -> Secrets and variables -> Actions, or push app/google-services.json.",
                   file=sys.stderr,
               )
               sys.exit(1)
@@ -151,10 +151,11 @@ jobs:
           )
           if not has_web_client:
               print(
-                  "::warning::app/google-services.json has no client_type=3 Web OAuth client; default_web_client_id will be missing for Google Sign-In.",
+                  "::error::app/google-services.json has no client_type=3 Web OAuth client; default_web_client_id is required for Google Sign-In.",
                   file=sys.stderr,
               )
-          print(f"Verified Firebase config for {expected_pkg} (web_client_present={has_web_client}).")
+              sys.exit(1)
+          print(f"Verified Firebase config for {expected_pkg} (web_client_present=True).")
           PY
 
       - name: Set up Gradle
@@ -172,6 +173,13 @@ jobs:
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" \
             --console=plain 2>&1 | tee gradle-build.log
+
+          VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
+          if [ ! -f "$VALUES_XML" ] || ! grep -q 'name="default_web_client_id"' "$VALUES_XML"; then
+            echo "::error::Google Services plugin did not generate default_web_client_id."
+            exit 1
+          fi
+          echo "Confirmed Google Services generated Firebase resources and default_web_client_id."
 
       - name: Run Unit Tests
         run: |
