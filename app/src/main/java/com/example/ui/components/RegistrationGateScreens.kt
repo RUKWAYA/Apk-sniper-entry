@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.data.remote.FirebaseSafety
 import com.example.domain.model.AdminConfig
 import com.example.domain.model.MarketAsset
 import com.example.ui.SubscriptionChatUiState
@@ -106,7 +107,7 @@ fun RegistrationAuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalMarketColors.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { FirebaseSafety.credentialManagerOrNull(context) }
 
     var activeTab by remember { mutableStateOf(AuthScreenTab.REGISTER) }
     var isCheckingAutoSignIn by remember(isFirebaseConfigured) { mutableStateOf(isFirebaseConfigured) }
@@ -607,7 +608,7 @@ private fun AdminGoogleLoginCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalMarketColors.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { FirebaseSafety.credentialManagerOrNull(context) }
     var isAdminLoading by remember { mutableStateOf(false) }
 
     Column(
@@ -740,7 +741,7 @@ fun RegistrationVerificationLoadingScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalMarketColors.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { FirebaseSafety.credentialManagerOrNull(context) }
 
     Box(
         modifier = modifier
@@ -806,7 +807,7 @@ fun CompleteProfileRegistrationScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = LocalMarketColors.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { FirebaseSafety.credentialManagerOrNull(context) }
 
     var traderName by remember(state.userId) {
         mutableStateOf(

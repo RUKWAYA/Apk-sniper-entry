@@ -35,10 +35,12 @@ import com.example.domain.model.TradeDirection
 import com.example.util.MarketFormatters
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -315,47 +317,58 @@ class GoldMarketViewModel(
 
     private fun observePriceTicksForFlash() {
         viewModelScope.launch {
-            spotFlow.collect { quote ->
-                if (quote == null) return@collect
-                val activeAsset = controls.value.selectedAsset
-                var flashDirection: PriceFlashDirection? = null
-                for (asset in MarketAsset.entries) {
-                    val newPrice = quote.priceFor(asset) ?: continue
-                    val prev = lastObservedPrices[asset]
-                    lastObservedPrices[asset] = newPrice
-                    if (asset == activeAsset && prev != null && newPrice != prev) {
-                        flashDirection = if (newPrice > prev) PriceFlashDirection.UP else PriceFlashDirection.DOWN
+            try {
+                spotFlow.collect { quote ->
+                    if (quote == null) return@collect
+                    val activeAsset = controls.value.selectedAsset
+                    var flashDirection: PriceFlashDirection? = null
+                    for (asset in MarketAsset.entries) {
+                        val newPrice = quote.priceFor(asset) ?: continue
+                        val prev = lastObservedPrices[asset]
+                        lastObservedPrices[asset] = newPrice
+                        if (asset == activeAsset && prev != null && newPrice != prev) {
+                            flashDirection = if (newPrice > prev) PriceFlashDirection.UP else PriceFlashDirection.DOWN
+                        }
+                    }
+                    if (flashDirection != null) {
+                        syncStatus.value = syncStatus.value.copy(priceFlash = flashDirection)
+                        flashClearJob?.cancel()
+                        flashClearJob = launch {
+                            delay(900L)
+                            syncStatus.value = syncStatus.value.copy(priceFlash = PriceFlashDirection.NONE)
+                        }
                     }
                 }
-                if (flashDirection != null) {
-                    syncStatus.value = syncStatus.value.copy(priceFlash = flashDirection)
-                    flashClearJob?.cancel()
-                    flashClearJob = launch {
-                        delay(900L)
-                        syncStatus.value = syncStatus.value.copy(priceFlash = PriceFlashDirection.NONE)
-                    }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Keep UI alive if local cache flow encounters an OEM SQLite error
             }
         }
     }
 
     private fun observeRateLimitCooldown() {
         viewModelScope.launch {
-            repository.rateLimitedUntilMillis.collect { until ->
-                if (until <= System.currentTimeMillis()) {
-                    syncStatus.value = syncStatus.value.copy(rateLimitSecondsLeft = 0)
-                    return@collect
-                }
-                while (true) {
-                    val remainingMs = until - System.currentTimeMillis()
-                    if (remainingMs <= 0L) {
+            try {
+                repository.rateLimitedUntilMillis.collect { until ->
+                    if (until <= System.currentTimeMillis()) {
                         syncStatus.value = syncStatus.value.copy(rateLimitSecondsLeft = 0)
-                        break
+                        return@collect
                     }
-                    val secs = ceil(remainingMs / 1_000.0).toInt()
-                    syncStatus.value = syncStatus.value.copy(rateLimitSecondsLeft = secs)
-                    delay(1_000L)
+                    while (true) {
+                        val remainingMs = until - System.currentTimeMillis()
+                        if (remainingMs <= 0L) {
+                            syncStatus.value = syncStatus.value.copy(rateLimitSecondsLeft = 0)
+                            break
+                        }
+                        val secs = ceil(remainingMs / 1_000.0).toInt()
+                        syncStatus.value = syncStatus.value.copy(rateLimitSecondsLeft = secs)
+                        delay(1_000L)
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
         }
     }
@@ -375,14 +388,17 @@ class GoldMarketViewModel(
             val tf = controls.value.selectedTimeframe
             syncStatus.value = syncStatus.value.copy(isInitialSpotLoading = true, isChartFetching = true)
             try {
-                val spotDeferred = async { repository.refreshSpot(force = false) }
-                val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
-                val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
-                val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
-                val spotOutcome = spotDeferred.await()
-                val historyOutcome = historyDeferred.await()
-                val chartOutcome = chartDeferred.await()
-                mtfDeferred.await()
+                val (spotOutcome, historyOutcome, chartOutcome) = coroutineScope {
+                    val spotDeferred = async { repository.refreshSpot(force = false) }
+                    val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
+                    val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
+                    val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
+                    val s = spotDeferred.await()
+                    val h = historyDeferred.await()
+                    val c = chartDeferred.await()
+                    mtfDeferred.await()
+                    Triple(s, h, c)
+                }
                 syncStatus.value = syncStatus.value.copy(
                     isInitialSpotLoading = false,
                     isChartFetching = false,
@@ -391,7 +407,7 @@ class GoldMarketViewModel(
                     lastChartOutcome = chartOutcome,
                     clockTickMillis = System.currentTimeMillis(),
                 )
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 syncStatus.value = syncStatus.value.copy(
@@ -438,7 +454,13 @@ class GoldMarketViewModel(
         while (true) {
             delay(SPOT_POLL_INTERVAL_MS)
             if (controls.value.isAutoRefreshEnabled) {
-                val outcome = repository.refreshSpot(force = false)
+                val outcome = try {
+                    repository.refreshSpot(force = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    FetchOutcome.NetworkError
+                }
                 syncStatus.value = syncStatus.value.copy(
                     isInitialSpotLoading = false,
                     lastSpotOutcome = outcome,
@@ -458,9 +480,18 @@ class GoldMarketViewModel(
             delay(pollDelayMs)
             val current = controls.value
             if (current.isAutoRefreshEnabled && current.selectedAsset == asset && current.selectedTimeframe == timeframe) {
-                val chartOutcome = repository.refreshChart(asset, timeframe, force = false)
-                val historyOutcome = refreshHistoryFor(asset, timeframe, force = false)
-                refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
+                val (chartOutcome, historyOutcome) = try {
+                    coroutineScope {
+                        val c = repository.refreshChart(asset, timeframe, force = false)
+                        val h = refreshHistoryFor(asset, timeframe, force = false)
+                        refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
+                        c to h
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    FetchOutcome.NetworkError to FetchOutcome.NetworkError
+                }
                 syncStatus.value = syncStatus.value.copy(
                     lastChartOutcome = chartOutcome,
                     lastHistoryOutcome = historyOutcome,
@@ -487,18 +518,31 @@ class GoldMarketViewModel(
         chartRefreshJob?.cancel()
         chartRefreshJob = viewModelScope.launch {
             syncStatus.value = syncStatus.value.copy(isChartFetching = true)
-            val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
-            val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
-            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
-            val chartOutcome = chartDeferred.await()
-            val historyOutcome = historyDeferred.await()
-            mtfDeferred.await()
-            syncStatus.value = syncStatus.value.copy(
-                isChartFetching = false,
-                lastChartOutcome = chartOutcome,
-                lastHistoryOutcome = historyOutcome,
-                clockTickMillis = System.currentTimeMillis(),
-            )
+            try {
+                val (chartOutcome, historyOutcome) = coroutineScope {
+                    val chartDeferred = async { repository.refreshChart(asset, tf, force = false) }
+                    val historyDeferred = async { refreshHistoryFor(asset, tf, force = false) }
+                    val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = false) }
+                    val c = chartDeferred.await()
+                    val h = historyDeferred.await()
+                    mtfDeferred.await()
+                    c to h
+                }
+                syncStatus.value = syncStatus.value.copy(
+                    isChartFetching = false,
+                    lastChartOutcome = chartOutcome,
+                    lastHistoryOutcome = historyOutcome,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                syncStatus.value = syncStatus.value.copy(
+                    isChartFetching = false,
+                    lastChartOutcome = FetchOutcome.NetworkError,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            }
         }
     }
 
@@ -510,13 +554,26 @@ class GoldMarketViewModel(
         chartRefreshJob?.cancel()
         chartRefreshJob = viewModelScope.launch {
             syncStatus.value = syncStatus.value.copy(isChartFetching = true)
-            val outcome = repository.refreshChart(asset, timeframe, force = false)
-            refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
-            syncStatus.value = syncStatus.value.copy(
-                isChartFetching = false,
-                lastChartOutcome = outcome,
-                clockTickMillis = System.currentTimeMillis(),
-            )
+            try {
+                val outcome = coroutineScope {
+                    val c = repository.refreshChart(asset, timeframe, force = false)
+                    refreshConfirmationTimeframes(asset, excluding = timeframe, force = false)
+                    c
+                }
+                syncStatus.value = syncStatus.value.copy(
+                    isChartFetching = false,
+                    lastChartOutcome = outcome,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                syncStatus.value = syncStatus.value.copy(
+                    isChartFetching = false,
+                    lastChartOutcome = FetchOutcome.NetworkError,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            }
         }
     }
 
@@ -525,23 +582,38 @@ class GoldMarketViewModel(
             val asset = controls.value.selectedAsset
             val tf = controls.value.selectedTimeframe
             syncStatus.value = syncStatus.value.copy(isManualRefreshing = true, isChartFetching = true)
-            val spotDeferred = async { repository.refreshSpot(force = true) }
-            val chartDeferred = async { repository.refreshChart(asset, tf, force = true) }
-            val historyDeferred = async { refreshHistoryFor(asset, tf, force = true) }
-            val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = true) }
-            val spotOutcome = spotDeferred.await()
-            val chartOutcome = chartDeferred.await()
-            val historyOutcome = historyDeferred.await()
-            mtfDeferred.await()
-            syncStatus.value = syncStatus.value.copy(
-                isManualRefreshing = false,
-                isChartFetching = false,
-                isInitialSpotLoading = false,
-                lastSpotOutcome = spotOutcome,
-                lastChartOutcome = chartOutcome,
-                lastHistoryOutcome = historyOutcome,
-                clockTickMillis = System.currentTimeMillis(),
-            )
+            try {
+                val (spotOutcome, chartOutcome, historyOutcome) = coroutineScope {
+                    val spotDeferred = async { repository.refreshSpot(force = true) }
+                    val chartDeferred = async { repository.refreshChart(asset, tf, force = true) }
+                    val historyDeferred = async { refreshHistoryFor(asset, tf, force = true) }
+                    val mtfDeferred = async { refreshConfirmationTimeframes(asset, excluding = tf, force = true) }
+                    val s = spotDeferred.await()
+                    val c = chartDeferred.await()
+                    val h = historyDeferred.await()
+                    mtfDeferred.await()
+                    Triple(s, c, h)
+                }
+                syncStatus.value = syncStatus.value.copy(
+                    isManualRefreshing = false,
+                    isChartFetching = false,
+                    isInitialSpotLoading = false,
+                    lastSpotOutcome = spotOutcome,
+                    lastChartOutcome = chartOutcome,
+                    lastHistoryOutcome = historyOutcome,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                syncStatus.value = syncStatus.value.copy(
+                    isManualRefreshing = false,
+                    isChartFetching = false,
+                    isInitialSpotLoading = false,
+                    lastSpotOutcome = FetchOutcome.NetworkError,
+                    clockTickMillis = System.currentTimeMillis(),
+                )
+            }
         }
     }
 

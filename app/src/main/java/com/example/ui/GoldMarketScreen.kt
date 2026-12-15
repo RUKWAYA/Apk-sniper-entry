@@ -116,16 +116,19 @@ fun GoldMarketScreen(
 
     val context = LocalContext.current
     val firebaseAuth = remember(context) { FirebaseSafety.authOrNull(context) }
-    val isFirebaseConfigured = remember(context, firebaseAuth) {
-        firebaseAuth != null && FirebaseSafety.hasWebClientId(context)
+    val firestoreDb = remember(context, firebaseAuth) {
+        if (firebaseAuth != null) FirebaseSafety.firestoreOrNull(context) else null
+    }
+    val isFirebaseConfigured = remember(context, firebaseAuth, firestoreDb) {
+        firebaseAuth != null && firestoreDb != null && FirebaseSafety.hasWebClientId(context)
     }
     val authUser by remember(firebaseAuth) {
         firebaseAuth?.authStateFlow() ?: flowOf(null)
-    }.collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
+    }.collectAsStateWithLifecycle(initialValue = runCatching { firebaseAuth?.currentUser }.getOrNull())
     val signedInUser = authUser
     var pendingRegistrationDraft by remember { mutableStateOf<PendingRegistrationDraft?>(null) }
 
-    if (signedInUser == null) {
+    if (signedInUser == null || firestoreDb == null) {
         RegistrationAuthScreen(
             isDarkTheme = state.isDarkTheme,
             onToggleTheme = viewModel::toggleTheme,
